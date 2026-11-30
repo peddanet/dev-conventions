@@ -1,0 +1,4 @@
+# Compiled Python and test caches - never part of the bundle
+__pycache__/
+*.pyc
+.pytest_cache/

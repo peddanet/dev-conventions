@@ -1,0 +1,271 @@
+# dev-conventions bundle v26 (2026-11-30)
+
+Everything of the engineering conventions that can be copied unchanged into
+another project. It replaces bundle v13 and with it the handovers v1 to v13 and
+`directory-layout-rules_v2_2026-11-20`.
+
+| File | Copy to | Purpose |
+|---|---|---|
+| `docs/dev-conventions-handover_v26_2026-11-30.md` (and its PDF `docs/dev-conventions-handover_v26_2026-11-30.pdf`, built from it with `docs/build-pdf.sh`) | - (reference) | all rules; attach the `.md` in a new chat with Claude |
+| `tools/release.sh` | `tools/release.sh` | git-flow integration and release by branch type (Forgejo variant; dialogs in English since v10) |
+| `tools/github/release.sh` | `tools/release.sh` (GitHub projects) | GitHub variant - pull requests, required checks, `--merge-only`; since v9 it polls for the registration of the checks and times every step; dialogs in English since v10 |
+| `tests/test_release_tools_github.py` | `tests/test_release_tools.py` | 41 tests of the GitHub variant with a fake `gh` that behaves like gh 2.45 and an origin that can refuse direct pushes; copied unchanged since v21 |
+| `templates/check.sh` | `tools/check.sh` | new in v15: quality gates in the binding look, `--fast`, `--only <gate>`; adapt the gate commands, add the check cache |
+| `tests/test_check_template.py` | - | new in v15: 9 tests of `check.sh` with fake gate tools and of `ci.yml` (since v17: each tree gated once) |
+| `templates/pytest_progress.py` | `tools/pytest_progress.py` (loaded from `tests/conftest.py`) | new in v15: progress bar instead of pytest's dots, five slowest tests; since v21 the running module and pytest-xdist |
+| `templates/bundle_tests.py` | `tools/bundle_tests.py` (loaded from `tests/conftest.py`) | new in v21: skips the tests of unchanged bundle files |
+| `tools/answers.sh` | `tools/answers.sh` | new in v22: answers given in advance, sourced by `release.sh` and `check.sh` |
+| `examples/release.conf.sample` | `~/.config/dev-conventions/release.conf` | new in v22: every answer key with its default |
+| `manifests/github.sha256`, `manifests/forgejo.sha256` | `tools/bundle.sha256` | new in v21: files copied byte for byte with their SHA-256; `manifests/make.sh` writes them, `tests/test_manifests.py` checks them |
+| `tests/test_pytest_progress.py` | - | new in v15: 2 tests of the plugin |
+| `templates/ci.yml` | `.github/workflows/ci.yml` | new in v15: GitHub CI, job `gates (<python>)`, one step per gate; since v17 gates on pull requests only, release check on tags; set `PACKAGE` |
+| `templates/check-venv.sh` | top of `tools/check.sh` | new: activates `.venv` for the check only |
+| `templates/check-cache.sh` | into a project's own `tools/check.sh` | since v23: every gate once per tree; three blocks, places named in the file (the same code is in `templates/check.sh`) |
+| `reference/mediatools-apply-release.sh` | - (reference) | new: update command of mediatools 1.14.0 (newer release, then patch archives); since v24 archives applied before and `mv --backup=numbered` (from filetag); since v25 nothing deleted, applied before also by blob hashes |
+| `tools/same-code.sh` | `tools/same-code.sh` | bit-identity check (`Bit-identical: YES`/`NO`, English since v10) |
+| `tools/output.sh` | `tools/output.sh` | shared output library (title, stage, pass/fail/skip, bar, ...), sourced by every script; in `tools/` since v16 (v14/v15: `templates/output.sh`) |
+| `templates/output-demo.sh` | - (reference; `bash templates/output-demo.sh`, `--fail`, `--units`, `NO_COLOR=1`) | new in v13: binding format template of the console output of all projects; `--units` since v24 |
+| `tests/test_output_demo.py` | - | 7 tests of the template and the library |
+| `tools/review.sh` | `tools/review.sh` | new in v10: four-eyes review, two refs as real copies in Beyond Compare with named sides |
+| `tests/test_review.py` | `tests/` | new in v10: 4 tests of `review.sh` with a fake `bcompare` |
+| `tests/test_release_tools.py` | `tests/test_release_tools.py` | 16 tests of both scripts; self-contained (pytest) |
+| `templates/selfrestart.py` | `src/<package>/core/selfrestart.py` | new: live update of a running job (handover chapter 13); set `PACKAGE` |
+| `tests/test_selfrestart_template.py` | `tests/` | new: 6 tests of the template; when copied, import the module from the package instead of the template path |
+| `docs/CONTRIBUTING-release-section.md` | into `CONTRIBUTING.md` | release procedure; replace `<tool>` |
+
+New in v26: the bundle is public. Its texts name no private host, folder or
+single tool's notes; every project README shows how it is built (handover
+chapter 2, rule 13; recording script `templates/showcase.tape`). The
+repository checks itself before every push - see "This repository" below.
+
+## This repository
+
+Files of the repository itself, not for copying into projects:
+
+| File | Purpose |
+|---|---|
+| `scripts/check.sh` | gates of this repository: privacy, shell, tests |
+| `scripts/privacy_scan.py` | privacy gate: files, paths, PDFs, commit messages, identities against the local deny lists |
+| `.githooks/pre-push` | runs `scripts/check.sh` before every push |
+| `examples/privacy/*.sample.txt` | samples of the local deny and allow list |
+
+Setup once per clone (normal user; writes only the git configuration of the
+clone and files below `~/.config/dev-conventions/`). The scan also reads
+the lists of every other own tool (`~/.config/<tool>/privacy/`, e.g.
+mediatools); a scan without any term fails:
+
+~~~bash
+cd ~/Projects/dev-conventions && \
+    git config core.hooksPath .githooks && \
+    mkdir -p ~/.config/dev-conventions/privacy && \
+    cp --update=none examples/privacy/denylist.sample.txt ~/.config/dev-conventions/privacy/denylist.txt && \
+    cp --update=none examples/privacy/allowlist.sample.txt ~/.config/dev-conventions/privacy/allowlist.txt && \
+    chmod 600 ~/.config/dev-conventions/privacy/*.txt && \
+    scripts/check.sh
+~~~
+
+Needs `python3`, `pytest`, `shellcheck` and `pdftotext` (`sudo apt install
+python3-pytest shellcheck poppler-utils` - sudo because apt writes to `/usr`).
+
+New in v25: the update command deletes nothing. After a run without
+error, stale downloads and old apply scripts move to the releases folder
+like used archives (`mv --backup=numbered`, report in English with
+`LC_ALL=C`); an archive with only `blob=` lines is recognised as applied
+before. The handover PDF of v25 is in `docs/` (handover chapter 12).
+
+New in v24: lessons from filetag and the decisions on merging. A program
+that works on several units shows the list with a heading, names every
+unit with its number before its progress, ends each unit and the run with
+one result line and names the cause a helper program gave
+(`templates/output-demo.sh --units`). The update command moves an archive
+that was applied before without a question and keeps older deliveries
+(`mv --backup=numbered`; `reference/mediatools-apply-release.sh`). The
+handover says per transition whether it is a merge commit or a
+fast-forward, gives every feature branch one owner who keeps it current
+by rebase, forbids foxtrot merges, and names the GitHub settings
+"Require linear history" (off), merge commits only (squash and rebase
+merging off) and "Require branches to be up to date" (on). Size limits
+of `find` are written in bytes. No file that projects copy byte for byte
+changed (handover chapters 2, 3, 9 to 12).
+
+New in v23: everything can be resumed. `check.sh` notes every passed
+gate for exactly the checked content (`.git/checked-gates`) and skips it
+next time, so a stopped run starts at the first gate that has not passed;
+a code change runs all gates again. `release.sh` notes every step after the
+local build in `.git/release-state`; after a failure `tools/release.sh
+--resume` continues there with the same commit (no new CI run), `--abandon`
+undoes the local build. `cp --update=none` replaces `cp -n` in the
+instructions. Handover chapters 5 and 11.
+
+New in v22: every question of `release.sh` and `check.sh` except the
+version part and the release message can be answered before the run
+(`tools/answers.sh`): built-in defaults `RELEASE_NOW=yes MERGE_ONLY=yes
+PUBLISH=ask INSTALL=yes TEST_WORKERS=free`, then
+`~/.config/dev-conventions/release.conf`, then `~/.config/<tool>/release.conf`,
+then options such as `--publish=no` or `--test-workers=all`; the sample is
+`examples/release.conf.sample`. The tests take the free threads without a
+question. The time measurement lists the waiting for answers - also the
+question of `check.sh` - apart from the tool's own time ("Total (tool)").
+`tools/pytest_progress.py` keeps pytest-xdist quiet. The handover exists
+again as PDF (handover chapters 5 and 11).
+
+New in v21: one CI run per GitHub release instead of three. The GitHub
+`release.sh` builds the merges, the release commit and the tag locally
+like the Forgejo variant, lets GitHub check exactly that commit once
+through the pull request of `release/X.Y.Z` and then pushes it atomically
+to `main`, `develop` and the tag. When a rule wants pull requests, it
+merges them as before; when somebody else pushed meanwhile, it publishes
+nothing and puts local `main`/`develop` back. `tools/check.sh` runs the
+tests on the free threads (asks in a terminal; all threads in CI;
+`CHECK_WORKERS`), with `pytest-xdist`. The tests of byte-identical bundle
+files are skipped (`tools/bundle.sha256`, `tools/bundle_tests.py`). Every
+question rings the bell and raises a desktop notice (`attention` in
+`tools/output.sh`). The progress bar names the running module.
+`reference/mediatools-apply-release.sh` keeps the colours on the terminal
+and writes the log without codes. Handover chapters 5 and 11.
+
+New in v20: the GitHub `release.sh` counts only the required checks of a
+pull request (`gh pr checks <PR> --required`). When develop holds nothing
+new, `merge/vX.Y.Z` is the tagged commit, and v19 took the finished tag run
+on it for the checks of the pull request and tried to merge too early.
+
+New in v19: the GitHub `release.sh` shows what it waits for. While GitHub
+has not registered the checks it prints every answer of `gh` and a line
+every `RELEASE_HEARTBEAT` seconds (default 30); while the checks run, one
+progress line per CI job whenever its step changes (bar of the finished
+steps, done/total, running step such as `gate: tests`, seconds since the
+job started), repeated every `RELEASE_HEARTBEAT` seconds. It no longer
+uses `gh pr checks --json`, which gh 2.45 (Ubuntu 24.04, Pop!_OS) lacks -
+v15 to v18 waited 600 s in silence there. The release tests set
+`NO_COLOR=1`; they failed in CI, where `FORCE_COLOR=1` is set.
+
+New in v18: the compiled Python files that v17 carried by mistake
+(`__pycache__/*.pyc`) are removed; a `.gitignore` keeps them out.
+
+New in v17: `templates/ci.yml` gates each tree once - the gates run on pull
+requests into `main`/`develop` only (the required checks), a tag gets only
+the short release check (tag on `main`, tag = version), branch pushes start
+no run, the pip cache is kept. One step per gate stays: finer messages, not
+more runs. v15/v16 also gated every push to `main`/`develop` and every tag,
+about twice the runs per release.
+
+New in v16: `tools/output.sh` moved from `templates/` into `tools/`, so it
+comes with the scripts that need it; both `release.sh` variants,
+`same-code.sh` and `review.sh` print in the binding look and end with a
+result block `DONE`/`FAILED`; the GitHub `release.sh` watches the release
+check of a tag like the checks of a pull request.
+
+New in v15: the look reaches the scripts - `templates/check.sh` (gates as
+stages with one result line each, `--only <gate>` for CI),
+`templates/pytest_progress.py` (progress bar), `templates/ci.yml` (one CI
+step per gate) and the GitHub `release.sh`, which sources `tools/output.sh`
+and watches the checks itself (one line per change, heartbeat every 2 min,
+failed log of a red check). A script whose `tools/output.sh` is missing
+stops with exit 2. The Forgejo install command below also leaves out the
+two new template tests.
+
+New in v14: the helpers of the format template are the shared library
+`templates/output.sh` (copied as `tools/output.sh`); the template sources
+it. The places of the bundle (repository and tags, tarball, artifact) are
+named in the handover (chapter 10) and the skill (section 0). The Forgejo
+install command below leaves out `tests/test_output_demo.py`, which needs
+the `templates/` folder.
+
+New in v13: `templates/output-demo.sh`, the binding format template of
+the console output (block titles, numbered stages, PASS/FAIL/SKIP lines,
+test progress, CI lines, time measurement, result block). Colours never
+with `NO_COLOR` (wins over `FORCE_COLOR`), else with `FORCE_COLOR` or a
+terminal; log files plain (handover chapter 2, rule 12).
+
+New in v12: the GitHub `release.sh` retries `gh pr create` and
+`gh pr merge` up to five times, `RELEASE_RETRY_PAUSE` seconds apart
+(default 10), and stops without a pull request number; every child
+process in the bundled tests has a time limit of 300 s;
+`templates/check-cache.sh` works without `.git` (handover chapters 5, 11).
+
+New in v11: line length 120 in every project, set explicitly for
+pycodestyle (`--max-line-length=120` in `check.sh`) and pylint
+(`[tool.pylint.format] max-line-length = 120` in `pyproject.toml`)
+(handover chapter 5). Scripts and tests are unchanged since v10.
+
+New in v10: every project is English only - dialogs, messages,
+documentation, comments, names, test data (handover chapter 2, rule 11).
+All dialogs of `release.sh` (both variants), `same-code.sh` and the
+reference update script are English now; questions end in `[y/N]`, `j` is
+still accepted. `tools/review.sh <base> <branch>` replaces
+`git difftool --dir-diff`: it prints what it compares, copies both refs
+into folders named after ref and hash (no symbolic links into the working
+tree) and titles both sides in Beyond Compare (handover chapter 8).
+
+New in v9: the GitHub `release.sh` no longer sleeps a fixed time after a
+push; it asks GitHub every `RELEASE_POLL` seconds (default 5) until the
+checks are registered, at most `RELEASE_WAIT` seconds (default 600, was a
+fixed pause of 30 s), then watches them. Every long step prints its
+duration, and the end of the run lists all steps and the total (handover
+chapter 11). The Forgejo `release.sh` and `same-code.sh` are unchanged.
+
+New in v8: the privacy gate fails without a deny list and checks author,
+committer and tagger (no-reply addresses only); no-reply git identity per
+clone and globally; tests isolated from the real desktop with bounded
+waits; at most three tags per push; instructions one command per line
+with every option explained (handover chapters 3, 5, 10, 11).
+
+New in v7: a repository is complete - every run-time file is a real file
+in it, every local file has a sample in `examples/`, and the developer
+guide says where each goes (handover chapter 2, rule 10); `check.sh`
+checks each tree in full only once (chapter 5, `templates/check-cache.sh`).
+Scripts and tests are unchanged since v6.
+
+New in v6: shellcheck is the quality gate `shell` of `tools/check.sh` (CI
+installs it); `check.sh` activates the development venv itself; GitHub
+variant of `release.sh` and the update script of mediatools as tested
+references (handover "Changes since v5"). New in v5: no loose files in the home directory - downloads and hand-over
+archives go to `~/Downloads`, temporary work into `mktemp -d` (handover
+chapter 2, rule 9). New in v4: who decides the version part, patch archive
+with `patch.info`, Forgejo vs GitHub, the two-step `<tool> update`, live
+update of a running process.
+
+The Forgejo `tools/release.sh` has no `--merge-only` yet; it follows when
+the Forgejo reference project adopts the update command.
+
+Not included, because they contain project-specific names and rules and are
+adapted per project (handover, Appendix C): `tools/check.sh`,
+`tools/privacy_scan.py`, `.githooks/pre-push`, `install.sh`.
+
+Requirements of `release.sh`: `pyproject.toml` with `name = "..."` and
+`version = { attr = "<package>.__version__" }`, `src/<package>/__init__.py`,
+`CHANGELOG.md` with `## [Unreleased]`, `tools/check.sh`, an `install.sh`
+that accepts a tag, a remote `origin` with `main`, `develop` and a first tag
+`vX.Y.Z`.
+
+Install into a Forgejo project, as normal user (writes only into the
+project; `--exclude` leaves out the GitHub variant and the template test,
+which needs the `templates/` folder - an omission of the v4/v5 chain):
+
+~~~bash
+cd ~/Projects/<tool> && \
+    git switch develop && \
+    git pull --ff-only && \
+    git switch -c feature/conventions && \
+    tar -xzf ~/Downloads/dev-conventions-bundle_v26_2026-11-30.tar.gz \
+        --strip-components=1 -C . \
+        --exclude=dev-conventions/tools/github \
+        --exclude=dev-conventions/tests/test_release_tools_github.py \
+        --exclude=dev-conventions/tests/test_selfrestart_template.py \
+        --exclude=dev-conventions/tests/test_output_demo.py \
+        --exclude=dev-conventions/tests/test_check_template.py \
+        --exclude=dev-conventions/tests/test_pytest_progress.py \
+        dev-conventions/tools dev-conventions/tests && \
+    chmod +x tools/release.sh tools/same-code.sh && \
+    python3 -m pytest -q tests/test_release_tools.py
+~~~
+
+The template (`templates/selfrestart.py`) is copied by hand, because its
+place in the package differs per project.
+
+For a GitHub project, copy `tools/github/release.sh` to `tools/release.sh`
+and `tests/test_release_tools_github.py` to `tests/test_release_tools.py`
+(unchanged since v21). Every project: `manifests/<platform>.sha256` to
+`tools/bundle.sha256`, `templates/pytest_progress.py` and
+`templates/bundle_tests.py` to `tools/`, and check the copy with
+`sha256sum -c tools/bundle.sha256` (handover Appendix C, item 34).

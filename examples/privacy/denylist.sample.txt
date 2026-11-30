@@ -1,0 +1,10 @@
+# Deny list of scripts/privacy_scan.py - SAMPLE with invented terms.
+# Copy to ~/.config/dev-conventions/privacy/denylist.txt, then replace the
+# terms by your own. The deny lists of your other tools
+# (~/.config/<tool>/privacy/denylist.txt) are read as well.
+# One term per line; '#' starts a comment; at least 3 characters.
+# A term matches whole words only and ignores case. Never commit the
+# real list: it would reveal what it protects.
+loremproject
+ipsumhost
+dolorsitamet
