@@ -1,6 +1,6 @@
 ---
 title: "Engineering Conventions and Workflow Handover"
-subtitle: "Own command-line tools of peddanet - layout, git-flow release process, update command, live update, working with Claude (version 26)"
+subtitle: "Own command-line tools of peddanet - layout, git-flow release process, update command, live update, working with Claude (version 27)"
 author: "peddanet"
 date: "2026-11-30"
 abstract: |
@@ -112,6 +112,10 @@ abstract: |
   lists of all own tools) and a rule for showing the engineering workflow
   in every project's README (diagram, terminal recordings from demo data,
   CI badge).
+  Version 27 lets the bundle apply its own rules: its gates are the seven
+  gates of chapter 5 with the development venv, parallel tests and the
+  check cache, and its privacy gate also reads private term sources, for
+  terms that a tool derives itself and that stand in no list file.
   All
   commands run as the normal user unless stated.
 lang: en
@@ -140,6 +144,17 @@ header-includes:
    `dev-conventions-handover_v2_2026-11-21` and
    `directory-layout-rules_v2_2026-11-20`; all are fully contained here. It also replaces the older rule "own tools and their data live
    under `~/scripts` and `~/Projects`".
+4. **Changes v26 to v27:** chapter 5 (the bundle checks itself:
+   `scripts/check.sh` runs the seven gates - privacy, shell, format, lint,
+   types, security, tests - with `.venv` from the extra `dev` of a new
+   `pyproject.toml`, `TEST_WORKERS`, `--dist load` and the check cache;
+   `tests/conftest.py` loads the progress bar; term sources of the privacy
+   gate in `~/.config/dev-conventions/privacy/sources.txt`; the tests of the
+   check template no longer inherit `CHECK_FULL` from the calling run),
+   Lessons learnt
+   (two rows), Appendix C (item 41), Appendix F
+   (`examples/privacy/sources.sample.txt`), source 48, glossary. This
+   version replaces `dev-conventions-handover_v26_2026-11-30`.
 4. **Changes v25 to v26:** the bundle is public (`peddanet/dev-conventions`;
    the earlier history stays private in `dev-conventions-history`);
    texts without private names, hosts and folders; Appendices D and E
@@ -147,7 +162,7 @@ header-includes:
    rule 12 unchanged), chapter 10 (where the bundle is kept), Appendix C
    (item 40), Appendix F (`templates/showcase.tape`), sources 46 and 47,
    glossary; the repository has its own gates (`scripts/check.sh`:
-   privacy, shell, tests) and a pre-push hook. This version replaces
+   privacy, shell, tests) and a pre-push hook. That version replaced
    `dev-conventions-handover_v25_2026-11-30`.
 4. **Changes v24 to v25:** chapter 12 (after a run without error, stale
    downloads and old apply scripts move to the releases folder with
@@ -655,6 +670,30 @@ real name and a private address into a public history (session-snap
 before 2.0.0, rewritten with a history rewrite). Reference implementation:
 `tools/privacy_scan.py` of session-snap 2.1.3.
 
+**Terms a tool derives itself (since v27).** A tool's own privacy scan can
+take terms that stand in no list file - a media tool, for example, takes
+the names of the folders directly below its library folder. The scan of the
+public bundle reads every `~/.config/<tool>/privacy/` list, but it cannot
+know such derived terms; in v26 it therefore published without them (a
+later check with those names found nothing). Since v27
+`scripts/privacy_scan.py` of the bundle also reads the private file
+`~/.config/dev-conventions/privacy/sources.txt`, one source per line:
+
+~~~text
+folders ~/<place> except <name>,<name>   the folder names directly below are terms
+list ~/<place>/<file>.txt                one more term file in deny-list format
+~~~
+
+The file names the places, the code knows only the two kinds, so nothing
+private enters the public repository; the scan reports each source by line,
+kind and number of terms, never by its path. A source that cannot be read
+(a disk not mounted, a moved file, an unknown kind) fails the scan with exit
+2, by the rule above. Terms that a tool takes from its configuration (an
+account name, an output folder) are entered once by hand in the bundle's
+deny list. A tool whose lists do not live in `~/.config/<tool>/privacy/`
+yet is brought there at its next release (Appendix C, item 5); until then a
+`list` source covers it. Sample: `examples/privacy/sources.sample.txt`.
+
 **Tests never touch the real desktop or session.** Tests that start
 programs or talk to the compositor set their own environment
 (`WAYLAND_DISPLAY` to a name that does not exist, `XDG_RUNTIME_DIR` to a
@@ -774,6 +813,33 @@ dev-conventions repository tests at its tag. `tools/bundle.sha256`
 listed file matches. One changed or missing file, or no manifest, runs
 everything; `CHECK_BUNDLE_TESTS=1` runs them anyway. Check by hand:
 `sha256sum -c tools/bundle.sha256`.
+
+**`--dist load` or `--dist loadscope`.** `loadscope` keeps the tests of one
+module (test functions) or one class (test methods) on one worker (source
+48); that saves a `setUpClass` per worker, but a module of many slow test
+functions then runs on a single worker however many threads are free. The
+bundle's own tests are such a case: 69 of 91 s lie in
+`tests/test_release_tools_github.py`, 42 test functions with a fixture per
+test; with `loadscope` the run could never become shorter than about 69 s,
+with `load` (each test to the next free worker) it took 49 s instead of
+91 s already on two threads. Projects keep `loadscope` from
+`templates/check.sh`; a project whose slow tests are module-level functions
+with function-scoped fixtures uses `--dist load`.
+
+**The bundle checks itself (since v27).** Up to v26 the bundle's own
+`scripts/check.sh` ran three gates - privacy, shell, and its 118 tests one
+after another on one of 24 threads - and no check cache, so the pre-push
+hook after a green run repeated every test. Since v27 it runs the seven
+gates of this chapter on the Python code of the bundle (`scripts/`,
+`templates/`, `tests/`): pycodestyle and pylint with line length 120 and
+Google docstrings, mypy, bandit (over `scripts/` and `templates/`; the
+tests start git and the scripts on purpose), and the tests on
+`TEST_WORKERS` workers with `--dist load`. The tools come from the extra
+`dev` of a `pyproject.toml` that builds no package (the bundle version is
+the tag `vN`), installed once per clone into `.venv`, which `check.sh`
+activates itself. The tests gate has no coverage threshold: most of the code
+under test is shell, run in subprocesses. The check cache is the one of
+`templates/check.sh`.
 
 **Progress bar (since v21).** The last column names the module of the
 test that finished last, i.e. the one that runs now; up to v20 it showed
@@ -1001,6 +1067,8 @@ then run `tools/release.sh`.
 | filetag 2026-11-29: the update stopped with "develop differs from the base of the patch" | an archive applied by hand had stayed in `~/Downloads`; the next run treated it as new | an archive whose result tree is already in the history of `origin/<base>` is "applied before" and moves away without a question (chapter 12; filetag 0.3.1) |
 | filetag 0.3.2: an older delivery in the releases folder would have been overwritten by a newer one of the same name | `mv` without backup | every move into the releases folder uses `mv -v --backup=numbered` (chapter 12) |
 | The v23 release of filetag was blocked twice on GitHub | "Require linear history" was on and "Allow merge commits" off, while the conventions use merge commits; the settings list of v23 named neither | the settings list names both (chapter 11) |
+| Publishing the bundle (v26): its privacy gate passed with a fraction of the terms that one tool's own scan uses | the bundle scan read only the list files; that tool also takes the names of the folders below its library folder as terms | private term sources in `~/.config/dev-conventions/privacy/sources.txt` (`folders`, `list`); a source that cannot be read fails the scan (chapter 5) |
+| The bundle's own tests ran one after another on one of 24 threads and twice per push (check, then the hook) | the bundle's `scripts/check.sh` did not follow chapter 5 - no workers, no check cache, no Python gates | v27: the bundle runs the seven gates with `.venv`, `TEST_WORKERS`, `--dist load` and the check cache (chapter 5) |
 | filetag chat 2026-11-30: five attempts found no video in a media folder that holds tens of thousands of non-empty videos | GNU `find` rounds the file size up to whole units before comparing: `-size -1G` matches only empty files, `-size +1M -size -1G` nothing (source 39) | size limits of `find` in bytes: `-size +1048576c -size -1073741824c` (chapter 10) |
 
 # Working with Claude across chats
@@ -2055,6 +2123,14 @@ exit 1
     chapter 2, rule 13); the project's `tools/privacy_scan.py` lists
     `.tape` as text source of images. No byte-copied bundle file changed;
     `tools/bundle.sha256` stays.
+41. Bundle v27, once per user: `~/.config/dev-conventions/privacy/sources.txt`
+    from `examples/privacy/sources.sample.txt` (`chmod 600`) for the terms
+    that a tool derives itself (folder names, a list outside
+    `~/.config/<tool>/privacy/`); then `scripts/check.sh` in the bundle clone.
+    Every project: a tool whose privacy lists are not in
+    `~/.config/<tool>/privacy/denylist.txt` and `allowlist.txt` moves them
+    there at its next release (item 5). No byte-copied bundle file changed;
+    `tools/bundle.sha256` stays.
 39. Bundle v25, every project with `<tool> update`: stale downloads and old
     apply scripts are moved to the releases folder after a run without
     error, never deleted; archives with only `blob=` lines are recognised
@@ -2088,6 +2164,7 @@ project (chapter 2, rule 13).
 | `tests/test_pytest_progress.py` | - | its 5 tests: lines in a pipe, switched off, running module, pytest-xdist, pytest-xdist quiet |
 | `templates/ci.yml` | `.github/workflows/ci.yml` (GitHub projects) | job `gates (<python>)` per Python version on pull requests, one step `gate: <name>` per gate; job `release-check` on tags; set `PACKAGE` |
 | `tools/output.sh` | `tools/output.sh` | shared output library sourced by the scripts (chapter 2, rule 12); until v15 `templates/output.sh` |
+| `examples/privacy/sources.sample.txt` | `~/.config/dev-conventions/privacy/sources.txt` (`chmod 600`) | private term sources of the bundle's privacy gate: `folders PATH [except NAME,NAME]`, `list PATH` (chapter 5); invented paths |
 | `templates/showcase.tape` | `docs/images/check.tape` | VHS recording script of `tools/check.sh` for the README (chapter 2, rule 13); `vhs docs/images/check.tape` writes `docs/images/check.gif` |
 | `templates/output-demo.sh` | - (reference; run it) | binding format template of the console output (chapter 2, rule 12); since v24 `--units` shows a loop over several units |
 | `tests/test_output_demo.py` | - | its 7 tests: plain text in a pipe, colour rules, failing gate, units, title width, English dialogs, library leaves the caller alone |
@@ -2270,7 +2347,22 @@ web search on that date.
     <https://github.com/charmbracelet/vhs>; manual page vhs(1):
     <https://man.archlinux.org/man/vhs.1.en> [search result 2026-11-30]
 
+48. pytest-xdist documentation, Distributing tests across multiple CPUs
+    (`--dist load`: pending tests to any available worker; `--dist
+    loadscope`: grouped by module for test functions and by class for test
+    methods): <https://pytest-xdist.readthedocs.io/en/stable/distribution.html>
+    [fetched 2026-11-30]
+
 # Glossary
+
+**Term source** - a line of `~/.config/dev-conventions/privacy/sources.txt`
+that gives the bundle's privacy gate terms from outside the list files:
+the names of the folders below a place (`folders`) or one more term file
+(`list`); chapter 5.
+
+**`--dist load` / `--dist loadscope`** - distribution modes of
+pytest-xdist: each test to the next free worker, or whole modules (test
+functions) and classes (test methods) to one worker. See source 48.
 
 **Mermaid** - text syntax for diagrams (flow charts, sequence diagrams,
 git graphs) that GitHub draws in Markdown files. See source 46.

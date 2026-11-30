@@ -6,6 +6,7 @@ real lists of the machine are never read.
 """
 from __future__ import annotations
 
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -130,3 +131,70 @@ def test_image_is_checked_through_its_tape(repo: Path, tmp_path: Path) -> None:
     assert done.returncode == 1
     assert "docs/check.tape:2: ipsumhost" in done.stdout
     assert "checked through their text source" in done.stdout
+
+
+def sources(config: Path, text: str) -> None:
+    """Write sources.txt of the bundle into a configuration folder."""
+    folder = config / "dev-conventions" / "privacy"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "sources.txt").write_text(text, encoding="utf-8")
+
+
+def test_folder_names_of_a_source_are_terms(repo: Path, tmp_path: Path) -> None:
+    """'folders PATH except ...': the folder names below PATH are terms, the excepted ones are not."""
+    root = tmp_path / "lorem collection"
+    for name in ("dolorhost", "_skipped", "ametfolder"):
+        (root / name).mkdir(parents=True)
+    (root / "notafolder.txt").write_text("x", encoding="utf-8")
+    commit_file(repo, "notes.md", "the dolorhost and _skipped and notafolder.txt\n")
+    config = lists(tmp_path, deny="unrelatedterm\n")
+    sources(config, f'# private places\nfolders "{root}" except _skipped\n')
+    done = scan(repo, config)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "notes.md:1: dolorhost" in done.stdout
+    assert "notes.md:1: _skipped" not in done.stdout
+    assert "notes.md:1: notafolder" not in done.stdout
+    assert "source line 2: folders, 2 term(s)" in done.stdout
+    assert str(root) not in done.stdout
+
+
+def test_list_source_is_read(repo: Path, tmp_path: Path) -> None:
+    """'list PATH': one more term file outside <config>/<tool>/privacy/."""
+    extra = tmp_path / "state" / "privacy_denylist.txt"
+    extra.parent.mkdir(parents=True)
+    extra.write_text("# terms of a tool not migrated yet\nsitamethost\n", encoding="utf-8")
+    commit_file(repo, "notes.md", "sitamethost\n")
+    config = lists(tmp_path, deny="unrelatedterm\n")
+    sources(config, f"list {extra}\n")
+    done = scan(repo, config)
+    assert done.returncode == 1
+    assert "notes.md:1: sitamethost" in done.stdout
+
+
+@pytest.mark.parametrize("line, message", [
+    ("folders {missing}", "does not exist"),
+    ("list {missing}", "does not exist"),
+    ("mirror ~/lorem", "unknown kind"),
+    ("folders relative/path", "must be absolute"),
+    ("folders", "needs a path"),
+    ("list ~/lorem except a", "unexpected"),
+])
+def test_unusable_source_fails_the_scan(repo: Path, tmp_path: Path, line: str, message: str) -> None:
+    """A source that cannot be read fails the scan (exit 2) instead of being skipped silently."""
+    config = lists(tmp_path, deny="unrelatedterm\n")
+    sources(config, line.format(missing=tmp_path / "not-mounted") + "\n")
+    done = scan(repo, config)
+    assert done.returncode == 2
+    assert message in done.stderr
+
+
+def test_sources_sample_parses() -> None:
+    """examples/privacy/sources.sample.txt is accepted by the parser and uses both kinds."""
+    sample = Path(__file__).resolve().parent.parent / "examples" / "privacy" / "sources.sample.txt"
+    spec = importlib.util.spec_from_file_location("privacy_scan", SCAN)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    entries = module.parse_sources(sample.read_text(encoding="utf-8"))
+    assert {kind for _, kind, _, _ in entries} == {"folders", "list"}
+    assert all(os.path.isabs(path) for _, _, path, _ in entries)

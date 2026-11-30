@@ -7,7 +7,7 @@ the package (e.g. ``src/<package>/core/selfrestart.py``) and set
 from __future__ import annotations
 
 import os
-import subprocess
+import subprocess  # nosec B404 - only the probe of the installed release, argument list, no shell
 import sys
 
 PACKAGE = "mypackage"

@@ -1,4 +1,4 @@
-# dev-conventions bundle v26 (2026-11-30)
+# dev-conventions bundle v27 (2026-11-30)
 
 Everything of the engineering conventions that can be copied unchanged into
 another project. It replaces bundle v13 and with it the handovers v1 to v13 and
@@ -6,7 +6,7 @@ another project. It replaces bundle v13 and with it the handovers v1 to v13 and
 
 | File | Copy to | Purpose |
 |---|---|---|
-| `docs/dev-conventions-handover_v26_2026-11-30.md` (and its PDF `docs/dev-conventions-handover_v26_2026-11-30.pdf`, built from it with `docs/build-pdf.sh`) | - (reference) | all rules; attach the `.md` in a new chat with Claude |
+| `docs/dev-conventions-handover_v27_2026-11-30.md` (its PDF is built from it with `docs/build-pdf.sh`) | - (reference) | all rules; attach the `.md` in a new chat with Claude |
 | `tools/release.sh` | `tools/release.sh` | git-flow integration and release by branch type (Forgejo variant; dialogs in English since v10) |
 | `tools/github/release.sh` | `tools/release.sh` (GitHub projects) | GitHub variant - pull requests, required checks, `--merge-only`; since v9 it polls for the registration of the checks and times every step; dialogs in English since v10 |
 | `tests/test_release_tools_github.py` | `tests/test_release_tools.py` | 41 tests of the GitHub variant with a fake `gh` that behaves like gh 2.45 and an origin that can refuse direct pushes; copied unchanged since v21 |
@@ -33,6 +33,15 @@ another project. It replaces bundle v13 and with it the handovers v1 to v13 and
 | `tests/test_selfrestart_template.py` | `tests/` | new: 6 tests of the template; when copied, import the module from the package instead of the template path |
 | `docs/CONTRIBUTING-release-section.md` | into `CONTRIBUTING.md` | release procedure; replace `<tool>` |
 
+New in v27: the bundle applies its own rules to itself. `scripts/check.sh`
+runs the seven gates of the handover (privacy, shell, format, lint, types,
+security, tests) with the development venv, parallel tests on the free
+threads and the check cache, so the pre-push hook after a green run repeats
+only privacy and shell. The privacy gate also reads private term sources
+(`~/.config/dev-conventions/privacy/sources.txt`): the names of the folders
+below a given place and further term files, for terms that a tool derives
+itself and that stand in no list file.
+
 New in v26: the bundle is public. Its texts name no private host, folder or
 single tool's notes; every project README shows how it is built (handover
 chapter 2, rule 13; recording script `templates/showcase.tape`). The
@@ -44,19 +53,25 @@ Files of the repository itself, not for copying into projects:
 
 | File | Purpose |
 |---|---|
-| `scripts/check.sh` | gates of this repository: privacy, shell, tests |
-| `scripts/privacy_scan.py` | privacy gate: files, paths, PDFs, commit messages, identities against the local deny lists |
+| `scripts/check.sh` | gates of this repository: privacy, shell, format, lint, types, security, tests (since v27 the seven gates of the handover) |
+| `scripts/privacy_scan.py` | privacy gate: files, paths, PDFs, commit messages, identities against the local deny lists and the private term sources |
+| `pyproject.toml` | not a package: the extra `dev` with the tools of the gates and their settings |
+| `tests/conftest.py` | loads the progress bar `templates/pytest_progress.py` for the bundle's own tests |
 | `.githooks/pre-push` | runs `scripts/check.sh` before every push |
-| `examples/privacy/*.sample.txt` | samples of the local deny and allow list |
+| `examples/privacy/*.sample.txt` | samples of the local deny list, allow list and term sources |
 
-Setup once per clone (normal user; writes only the git configuration of the
-clone and files below `~/.config/dev-conventions/`). The scan also reads
-the lists of every other own tool (`~/.config/<tool>/privacy/`, e.g.
-mediatools); a scan without any term fails:
+Setup once per clone (normal user; writes the git configuration of the
+clone, the venv `.venv` in the clone and files below
+`~/.config/dev-conventions/`). The scan also reads the lists of every other
+own tool (`~/.config/<tool>/privacy/`, e.g. mediatools) and, if it exists,
+`~/.config/dev-conventions/privacy/sources.txt` (sample
+`examples/privacy/sources.sample.txt`); a scan without any term fails:
 
 ~~~bash
 cd ~/Projects/dev-conventions && \
     git config core.hooksPath .githooks && \
+    python3 -m venv .venv && \
+    .venv/bin/pip install -e '.[dev]' && \
     mkdir -p ~/.config/dev-conventions/privacy && \
     cp --update=none examples/privacy/denylist.sample.txt ~/.config/dev-conventions/privacy/denylist.txt && \
     cp --update=none examples/privacy/allowlist.sample.txt ~/.config/dev-conventions/privacy/allowlist.txt && \
@@ -64,8 +79,10 @@ cd ~/Projects/dev-conventions && \
     scripts/check.sh
 ~~~
 
-Needs `python3`, `pytest`, `shellcheck` and `pdftotext` (`sudo apt install
-python3-pytest shellcheck poppler-utils` - sudo because apt writes to `/usr`).
+Needs `python3` with `venv` and the system tools `shellcheck` and `pdftotext`
+(`sudo apt install python3-venv shellcheck poppler-utils` - sudo because apt
+writes to `/usr`); pytest, pytest-xdist, pycodestyle, pylint, mypy and
+bandit come from the extra `dev` into `.venv`.
 
 New in v25: the update command deletes nothing. After a run without
 error, stale downloads and old apply scripts move to the releases folder
