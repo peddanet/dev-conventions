@@ -1,0 +1,45 @@
+# pyproject.toml of the dev-conventions bundle - not a package.
+#
+# The bundle is versioned by its tags vN, not by a Python version; this file
+# only lists the development tools of the repository's own gates
+# (scripts/check.sh) and their settings, as every project of the conventions
+# does (handover chapter 5). Setup once per clone, normal user:
+#
+#     python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+#
+# scripts/check.sh activates .venv itself.
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dev-conventions"
+version = "0"
+description = "Engineering conventions for Python CLI tools (not a package; the bundle version is the tag vN)"
+requires-python = ">=3.12"
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "pytest-xdist",
+    "pycodestyle",
+    "pylint",
+    "mypy",
+    "bandit",
+]
+
+[tool.setuptools]
+packages = []
+py-modules = []
+
+[tool.pylint.main]
+load-plugins = ["pylint.extensions.docparams"]
+
+[tool.pylint.format]
+max-line-length = 120
+
+[tool.pylint.parameter_documentation]
+default-docstring-type = "google"
+
+[tool.mypy]
+python_version = "3.12"

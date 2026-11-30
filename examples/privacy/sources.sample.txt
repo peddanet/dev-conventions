@@ -1,0 +1,15 @@
+# Private term sources of scripts/privacy_scan.py - SAMPLE with invented paths.
+# Copy to ~/.config/dev-conventions/privacy/sources.txt (chmod 600) and replace
+# the paths by your own. Never commit the real file: its paths are private.
+#
+# folders PATH [except NAME,NAME]  the names of the folders directly below PATH
+#                                  are terms (e.g. the library folder that a
+#                                  media tool's own scan turns into terms)
+# list PATH                        one more term file in deny-list format (e.g.
+#                                  of a tool whose lists are not in
+#                                  ~/.config/<tool>/privacy/ yet)
+#
+# Paths are absolute or start with ~; quote a path with blanks. A source that
+# cannot be read (missing folder, e.g. a disk not mounted) fails the scan.
+folders ~/Lorem/ipsum-collection except _dolor,_sit
+list "~/.local/state/lorem tool/privacy_denylist.txt"

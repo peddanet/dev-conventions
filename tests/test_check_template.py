@@ -62,7 +62,7 @@ def fixture_project(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     (tmp_path / "mods" / "xdist").mkdir(parents=True)
     (tmp_path / "mods" / "xdist" / "__init__.py").write_text("")
     env = dict(os.environ)
-    for name in ("VIRTUAL_ENV", "CI", "CHECK_WORKERS", "TEST_WORKERS", "FORCE_COLOR", "XDG_CONFIG_HOME",
+    for name in ("VIRTUAL_ENV", "CI", "CHECK_FULL", "CHECK_WORKERS", "TEST_WORKERS", "FORCE_COLOR", "XDG_CONFIG_HOME",
                  "RELEASE_WAIT_FILE"):
         env.pop(name, None)
     env.update(NO_COLOR="1", PATH=f"{fake_bin}{os.pathsep}{env['PATH']}", PYTHONPATH=str(tmp_path / "mods"),
@@ -250,7 +250,7 @@ def test_answer_in_a_terminal_is_noted_as_waiting(project: tuple[Path, dict[str,
         project: Prepared project (fixture).
         tmp_path: Temporary directory (fixture).
     """
-    if os.cpu_count() is None or os.cpu_count() - round(os.getloadavg()[0]) < 2:
+    if (os.cpu_count() or 1) - round(os.getloadavg()[0]) < 2:
         pytest.skip("needs two free threads to ask")
     work, env = project
     wait = tmp_path / "wait"

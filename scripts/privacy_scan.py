@@ -15,7 +15,23 @@ reveal what it protects. They come from local deny lists, one term per line,
 * the deny lists of every other tool of the owner,
   ``$XDG_CONFIG_HOME/<tool>/privacy/denylist.txt`` (e.g. mediatools): the
   bundle describes all projects, so a term that is private for any of them
-  is private here too.
+  is private here too;
+* the private term sources of
+  ``$XDG_CONFIG_HOME/dev-conventions/privacy/sources.txt`` (since bundle
+  v27): terms that a tool derives itself and that stand in no list file.
+  One source per line, ``#`` starts a comment, paths may start with ``~``
+  and may be quoted:
+
+  - ``folders PATH [except NAME,NAME]`` - the names of the folders directly
+    below PATH (e.g. the library folder of a media tool, whose own scan
+    takes these names as terms), without the names after ``except``;
+  - ``list PATH`` - one more term file in the format of a deny list (e.g. of
+    a tool whose lists do not live in ``<config>/<tool>/privacy/`` yet).
+
+  The file names the places, the code only the two kinds, so nothing
+  private enters the repository. A source that cannot be read - unknown
+  kind, relative path, missing folder or file - fails the scan (exit 2)
+  instead of being skipped.
 
 Allowed phrases come from the allow lists next to them (same format). They
 are blanked out before the search, so a listed term stays forbidden
@@ -52,8 +68,9 @@ import glob
 import hashlib
 import os
 import re
+import shlex
 import shutil
-import subprocess
+import subprocess  # nosec B404 - runs git, pdftotext and tesseract with argument lists, no shell
 import sys
 
 NO_REPLY = re.compile(r"^[^@\s]+@users\.noreply\.github\.com$|^noreply@github\.com$"
@@ -63,9 +80,52 @@ IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".ti
 TEXT_SOURCES = (".svg", ".mmd", ".tape")
 TOOLS = {"pdftotext": "sudo apt install poppler-utils", "tesseract": "sudo apt install tesseract-ocr"}
 OCR_TIMEOUT = 120
+SOURCE_KINDS = ("folders", "list")
 
 
-class PrivacyScan:
+class SourceError(Exception):
+    """A line of sources.txt that cannot be used."""
+
+
+def parse_sources(text: str) -> list[tuple[int, str, str, frozenset[str]]]:
+    """Parse the lines of sources.txt without touching the file system.
+
+    Args:
+        text: Content of sources.txt.
+
+    Returns:
+        ``(line number, kind, path, excluded names)`` per source line; the path is
+        expanded (``~``) but not checked.
+
+    Raises:
+        SourceError: Unknown kind, missing or relative path, ``except`` on a
+            ``list`` line, or extra words.
+    """
+    sources = []
+    for number, line in enumerate(text.splitlines(), 1):
+        words = shlex.split(line, comments=True)
+        if not words:
+            continue
+        kind = words[0]
+        if kind not in SOURCE_KINDS:
+            raise SourceError(f"line {number}: unknown kind '{kind}' - one of {', '.join(SOURCE_KINDS)}")
+        if len(words) < 2:
+            raise SourceError(f"line {number}: {kind} needs a path")
+        path = os.path.expanduser(words[1])
+        if not os.path.isabs(path):
+            raise SourceError(f"line {number}: the path must be absolute or start with ~")
+        excluded: frozenset[str] = frozenset()
+        rest = words[2:]
+        if rest and kind == "folders" and rest[0] == "except" and len(rest) == 2:
+            excluded = frozenset(name for name in rest[1].split(",") if name)
+        elif rest:
+            raise SourceError(f"line {number}: unexpected '{' '.join(rest)}' - "
+                              "only 'folders PATH except NAME,NAME' takes more words")
+        sources.append((number, kind, path, excluded))
+    return sources
+
+
+class PrivacyScan:  # pylint: disable=too-many-instance-attributes  # one object holds the whole scan state
     """Collects local terms and searches the repository for them.
 
     Attributes:
@@ -165,6 +225,39 @@ class PrivacyScan:
                             if entry]
         return entries
 
+    @staticmethod
+    def read_sources() -> tuple[list[str], list[str]]:
+        """Read the terms of the private sources in sources.txt (bundle v27).
+
+        Returns:
+            The terms, and one line per source for the report (kind and count,
+            never the path, so a screenshot shows no private place).
+
+        Raises:
+            SourceError: A line or a source that cannot be used.
+        """
+        path = os.path.join(PrivacyScan.config_home(), "dev-conventions", "privacy", "sources.txt")
+        if not os.path.isfile(path):
+            return [], []
+        with open(path, encoding="utf-8") as handle:
+            sources = parse_sources(handle.read())
+        terms: list[str] = []
+        report = []
+        for number, kind, place, excluded in sources:
+            if kind == "folders":
+                if not os.path.isdir(place):
+                    raise SourceError(f"line {number}: folders - the folder does not exist (not mounted?)")
+                found = sorted(entry.name for entry in os.scandir(place)
+                               if entry.is_dir(follow_symlinks=False) and entry.name not in excluded)
+            else:
+                if not os.path.isfile(place):
+                    raise SourceError(f"line {number}: list - the file does not exist")
+                with open(place, encoding="utf-8") as handle:
+                    found = [entry for entry in (line.split("#", 1)[0].strip() for line in handle) if entry]
+            terms += found
+            report.append(f"source line {number}: {kind}, {len(found)} term(s)")
+        return terms, report
+
     def _git(self, *args: str) -> str:
         """Run a git command in the repository.
 
@@ -175,7 +268,7 @@ class PrivacyScan:
             Standard output.
         """
         git = shutil.which("git") or "git"
-        return subprocess.run([git, "-C", self.repo, *args], capture_output=True, text=True,
+        return subprocess.run([git, "-C", self.repo, *args], capture_output=True, text=True,  # nosec B603
                               errors="surrogateescape", check=True).stdout
 
     def _text_of(self, path: str) -> str | None:
@@ -195,7 +288,7 @@ class PrivacyScan:
             tool = self._tool("pdftotext")
             if tool is None:
                 return None
-            return subprocess.run([tool, full, "-"], capture_output=True, text=True,
+            return subprocess.run([tool, full, "-"], capture_output=True, text=True,  # nosec B603
                                   errors="replace", check=False).stdout
         if lower.endswith(IMAGE_SUFFIXES):
             if self.text_source(path) is not None:
@@ -256,7 +349,7 @@ class PrivacyScan:
         tool = self._tool("tesseract")
         if tool is None:
             return None
-        result = subprocess.run([tool, full, "stdout"], capture_output=True, text=True,
+        result = subprocess.run([tool, full, "stdout"], capture_output=True, text=True,  # nosec B603
                                 errors="replace", check=False, timeout=OCR_TIMEOUT)
         if result.returncode != 0:
             self.findings.append((path, "image text not readable by tesseract"))
@@ -393,7 +486,14 @@ def main() -> int:
     for kind in ("deny", "allow"):
         for path in PrivacyScan.list_files(kind):
             print(f"{kind} list: {path.replace(os.path.expanduser('~'), '~', 1)}")
-    return PrivacyScan(repo, PrivacyScan.read_lists("deny"), PrivacyScan.read_lists("allow")).run()
+    try:
+        derived, report = PrivacyScan.read_sources()
+    except SourceError as error:
+        print(f"privacy scan FAILED: ~/.config/dev-conventions/privacy/sources.txt {error}", file=sys.stderr)
+        return 2
+    for line in report:
+        print(line)
+    return PrivacyScan(repo, PrivacyScan.read_lists("deny") + derived, PrivacyScan.read_lists("allow")).run()
 
 
 if __name__ == "__main__":
