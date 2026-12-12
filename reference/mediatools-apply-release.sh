@@ -31,12 +31,21 @@
 #   Every move into the releases folder keeps an older delivery of the same
 #   name as <name>.~N~ (mv --backup=numbered), and mv reports in English
 #   (LC_ALL=C). (Since dev-conventions v24, from filetag 0.3.1/0.3.2.)
+#   A release that tools/release.sh stopped half-way (its state in
+#   .git/release-state) blocks every further archive: the run says so and
+#   names "--resume" (continue at the stopped step, then the archive moves to
+#   the releases folder) and "--abandon" (undo the local build; archive and
+#   branch stay). Before tools/release.sh runs, .git/apply-release-archive
+#   notes branch and archive, so --resume knows which archive it finishes
+#   (since v28, from session-snap).
 #
 # Usage (normal user; git and gh act on your clone and with your GitHub
 # login, nothing here needs root). The script ships inside the package:
 #     mediatools update              # step 1, then ask per patch archive
 #     mediatools update --list       # only show
 #     mediatools update -y           # no questions
+#     mediatools update --resume     # continue a stopped release (tools/release.sh --resume)
+#     mediatools update --abandon    # give a stopped release up (tools/release.sh --abandon)
 #   options: --downloads DIR (default ~/Downloads),
 #            --repo DIR (default: the clone around this file, else
 #            ~/Projects/mediatools)
@@ -69,10 +78,14 @@ DL="$HOME/Downloads"
 REPO=""
 LIST=0
 YES=0
+RESUME=0
+ABANDON=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --list) LIST=1 ;;
     -y|--yes) YES=1 ;;
+    --resume) RESUME=1 ;;
+    --abandon) ABANDON=1 ;;
     --downloads) DL="$2"; shift ;;
     --repo) REPO="$2"; shift ;;
     -h|--help) sed -n '2,/^set -Eeuo/{/^set -Eeuo/!p;}' "$APPLY_RELEASE_ORIGIN"; exit 0 ;;
@@ -84,6 +97,7 @@ if [ -z "$REPO" ]; then                     # the clone this script belongs to
   REPO=$(git -C "$(dirname "$APPLY_RELEASE_ORIGIN")" rev-parse --show-toplevel 2>/dev/null || true)
   [ -f "$REPO/src/mediatools/__init__.py" ] || REPO="$HOME/Projects/mediatools"
 fi
+[ $((RESUME + ABANDON)) -le 1 ] || { echo "--resume and --abandon exclude each other"; exit 2; }
 CLONE=0
 [ -d "$REPO/.git" ] && [ -f "$REPO/src/mediatools/__init__.py" ] && CLONE=1
 # folders as in mediatools.core.datadir.DataDir: one folder from
@@ -109,6 +123,13 @@ OLD_RE='^mediatools-hotfix-([0-9]+\.[0-9]+\.[0-9]+)-patch( \([0-9]+\))?\.tar\.gz
 STEP="start"
 
 step() { STEP="$1"; echo; echo "=== $STEP"; }
+# the commands that continue or give up a release stopped in the clone
+stopped_hint() {
+  [ -f "$REPO/.git/release-state" ] || return 0
+  echo "a release stopped half-way in $REPO (.git/release-state):"
+  echo "  continue it:  mediatools update --resume"
+  echo "  give it up:   mediatools update --abandon"
+}
 # true if version $1 is lower than version $2
 version_lt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; }
 # value of key $2 in the patch.info file $1
@@ -164,6 +185,14 @@ stale() {
       done
 }
 
+# move a file into the releases folder; an older delivery of the same name is
+# kept as <name>.~N~, never overwritten (move, never delete); LC_ALL=C keeps
+# the report of mv in English
+to_releases() {
+  mkdir -p "$ARCHIVE"
+  LC_ALL=C mv -v --backup=numbered -- "$1" "$ARCHIVE/$(basename "$1" | sed 's/ ([0-9]*)//')"
+}
+
 # -- start ---------------------------------------------------------------------
 [ "$(id -u)" -ne 0 ] || [ -n "${APPLY_RELEASE_ALLOW_ROOT:-}" ] \
   || { echo "do not run as root"; exit 1; }
@@ -176,7 +205,35 @@ if [ "$LIST" -eq 0 ]; then
   if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then export FORCE_COLOR=1; fi
   exec > >(tee >(sed -u 's/\x1b\[[0-9;]*m//g' >> "$LOG")) 2>&1
   # shellcheck disable=SC2154  # rc is assigned inside the trap string
-  trap 'rc=$?; echo; echo "FAILED in step: $STEP (line $LINENO, exit code $rc)"; echo "log: $LOG"' ERR
+  trap 'rc=$?; echo; echo "FAILED in step: $STEP (line $LINENO, exit code $rc)"; stopped_hint; echo "log: $LOG"' ERR
+fi
+
+# -- resume or abandon a stopped release (since v28) ----------------------------
+MARK="$REPO/.git/apply-release-archive"
+if [ $((RESUME + ABANDON)) -eq 1 ]; then
+  [ "$CLONE" -eq 1 ] || { echo "--resume and --abandon need the clone ($REPO, or --repo DIR)"; exit 1; }
+  [ -f "$REPO/.git/release-state" ] \
+    || { echo "nothing to continue or give up: no stopped release in $REPO"; exit 1; }
+  cd "$REPO"
+  marked_branch="" marked_path=""
+  [ -f "$MARK" ] && IFS=$'\t' read -r marked_branch marked_path < "$MARK"
+  if [ "$RESUME" -eq 1 ]; then
+    step "resume the stopped release"
+    if [ "$YES" -eq 1 ]; then tools/release.sh --resume --yes; else tools/release.sh --resume; fi
+    if [ -n "$marked_path" ] && [ -f "$marked_path" ]; then to_releases "$marked_path"; fi
+    rm -f -- "$MARK"
+    echo "applied: ${marked_branch:-the stopped release}"
+  else
+    step "abandon the stopped release"
+    tools/release.sh --abandon
+    rm -f -- "$MARK"
+    echo "the archive stays in $DL and the branch ${marked_branch:-of the patch} stays in the clone;"
+    if [ -n "$marked_branch" ]; then
+      echo "to drop the branch (only if wanted): git switch develop && git branch -D $marked_branch"
+    fi
+  fi
+  echo "log: $LOG"
+  exit 0
 fi
 
 # -- step 1: newer release ------------------------------------------------------
@@ -230,13 +287,6 @@ done
 
 APPLIED=()
 APPLIED_BEFORE=()
-# move a file into the releases folder; an older delivery of the same name is
-# kept as <name>.~N~, never overwritten (move, never delete); LC_ALL=C keeps
-# the report of mv in English
-to_releases() {
-  mkdir -p "$ARCHIVE"
-  LC_ALL=C mv -v --backup=numbered -- "$1" "$ARCHIVE/$(basename "$1" | sed 's/ ([0-9]*)//')"
-}
 # true if the archive described by patch.info $1 is already on origin/$2:
 # its result tree is in the history (tree=), or, without tree=, every blob=
 # line's "after" hash is the file on origin/$2. grep without -q: with
@@ -259,6 +309,11 @@ if [ ${#FOUND[@]} -gt 0 ]; then
   cd "$REPO"
   git am --abort 2>/dev/null || true         # leftover of an interrupted earlier run
   [ -z "$(git status --porcelain)" ] || { echo "uncommitted changes in $REPO"; exit 1; }
+  if [ -f .git/release-state ]; then
+    echo "STOP: a release stopped in $REPO - no archive is applied"
+    stopped_hint
+    exit 1
+  fi
 fi
 for line in "${FOUND[@]}"; do
   IFS=$'\t' read -r kind name path <<< "$line"
@@ -294,38 +349,40 @@ for line in "${FOUND[@]}"; do
   want="$(info "$infofile" base_tree)"
   if [ -n "$want" ]; then
     [ "$(git rev-parse "$base^{tree}")" = "$want" ] \
-      || { echo "STOPP: $base differs from the base of the patch (tree $want)"; exit 1; }
+      || { echo "STOP: $base differs from the base of the patch (tree $want)"; exit 1; }
   fi
   while read -r bpath before _after; do
     [ "$(git rev-parse "$base:$bpath")" = "$before" ] \
-      || { echo "STOPP: $bpath on $base differs from the base of the patch"; exit 1; }
+      || { echo "STOP: $bpath on $base differs from the base of the patch"; exit 1; }
   done < <(sed -n 's/^blob=//p' "$infofile")
   if git rev-parse --quiet --verify "refs/heads/$branch" >/dev/null; then
-    echo "STOPP: branch $branch exists already - delete it: git branch -D $branch"; exit 1
+    echo "STOP: branch $branch exists already - delete it: git branch -D $branch"; exit 1
   fi
   git switch --quiet -c "$branch" "$base"
   if ! git am --quiet "$(dirname "$infofile")"/*.patch; then
     git am --abort 2>/dev/null || true
     git switch --quiet "$base"
     git branch --quiet -D "$branch"
-    echo "STOPP: the patches do not apply onto $base; nothing changed"; exit 1
+    echo "STOP: the patches do not apply onto $base; nothing changed"; exit 1
   fi
   want="$(info "$infofile" tree)"
   if [ -n "$want" ]; then
     [ "$(git rev-parse "HEAD^{tree}")" = "$want" ] \
-      || { echo "STOPP: result differs from the patch (tree $want) - check $branch"; exit 1; }
+      || { echo "STOP: result differs from the patch (tree $want) - check $branch"; exit 1; }
   fi
   while read -r bpath _before after; do
     [ "$(git rev-parse "HEAD:$bpath")" = "$after" ] \
-      || { echo "STOPP: $bpath after the patch differs - check $branch"; exit 1; }
+      || { echo "STOP: $bpath after the patch differs - check $branch"; exit 1; }
   done < <(sed -n 's/^blob=//p' "$infofile")
   git log --oneline "$base..HEAD"
 
+  printf '%s\t%s\n' "$branch" "$path" > "$MARK"   # for --resume after a stop
   if [ "$release" = none ]; then
     tools/release.sh --merge-only --yes
   else
     tools/release.sh "$release" -m "$message" --yes
   fi
+  rm -f -- "$MARK"
   to_releases "$path"
   APPLIED+=("$branch")
   rm -rf "$dir"

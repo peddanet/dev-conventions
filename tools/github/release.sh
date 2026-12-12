@@ -389,8 +389,10 @@ run_ids() {
 }
 
 # job_progress RUN - one line per job of CI run $1:
-# "name<TAB>finished steps<TAB>all steps<TAB>running step<TAB>seconds since start<TAB>status"
-# (an unknown value is "-", because read with IFS=tab skips empty fields)
+# "name<TAB>finished steps<TAB>all steps<TAB>running step<TAB>seconds since start<TAB>status<TAB>conclusion"
+# (an unknown value is "-", because read with IFS=tab skips empty fields). A finished job (since
+# v28): step "done", seconds = completedAt - startedAt, finished steps = all after success, else
+# the steps that ran (conclusion not "skipped")
 job_progress() {
     gh run view "$1" --json jobs 2>/dev/null </dev/null | python3 -c '
 import datetime, json, sys
@@ -410,11 +412,19 @@ for job in jobs:
         step = "starting"
     seconds = "-"  # never an empty field: read with IFS=tab would skip it
     started = job.get("startedAt") or ""
+    end = now
+    if job.get("status") == "completed":
+        step = "done"
+        done = len(steps) if job.get("conclusion") == "success" else sum(
+            1 for s in steps if s.get("conclusion") != "skipped")
+        completed = job.get("completedAt") or ""
+        if completed and not completed.startswith("0001"):
+            end = datetime.datetime.fromisoformat(completed.replace("Z", "+00:00"))
     if started and not started.startswith("0001"):
         begin = datetime.datetime.fromisoformat(started.replace("Z", "+00:00"))
-        seconds = str(max(0, int((now - begin).total_seconds())))
+        seconds = str(max(0, int((end - begin).total_seconds())))
     print("\t".join([job.get("name") or "-", str(done), str(len(steps)), step or "-", seconds,
-                     job.get("status") or "-"]))
+                     job.get("status") or "-", job.get("conclusion") or "-"]))
 ' 2>/dev/null || true
 }
 
@@ -432,14 +442,26 @@ progress() {
 
 # show_progress FORCE RUN... - a progress line for every job of the runs
 # whose step changed; FORCE=1 prints every job that has not finished (the
-# heartbeat). PROGRESS_SHOWN=1 when a line was printed.
+# heartbeat). A job that finished after it was seen running gets exactly one
+# last line (full bar after success, its duration; since v28: its last steps
+# often fall between two queries). PROGRESS_SHOWN=1 when a line was printed.
+declare -A JOB_DONE=()
 show_progress() {
-    local force=$1 run name finished total step seconds status
+    local force=$1 run name finished total step seconds status conclusion
     shift
     PROGRESS_SHOWN=0
     for run in "$@"; do
-        while IFS=$'\t' read -r name finished total step seconds status; do
-            [[ -n "$name" && "$status" != completed ]] || continue
+        while IFS=$'\t' read -r name finished total step seconds status conclusion; do
+            [[ -n "$name" ]] || continue
+            : "$conclusion"
+            if [[ "$status" == completed ]]; then
+                if [[ -n "${STEP_AT[$name]:-}" && -z "${JOB_DONE[$name]:-}" ]]; then
+                    JOB_DONE[$name]=1
+                    progress "$name" "$finished" "$total" "$step" "$seconds"
+                    PROGRESS_SHOWN=1
+                fi
+                continue
+            fi
             # gh without a start time of the job: count from the first sight of the running job
             if [[ "$seconds" == "-" && "$step" != "queued for a runner" ]]; then
                 FIRST_SEEN[$name]="${FIRST_SEEN[$name]:-$SECONDS}"
@@ -491,9 +513,9 @@ failed_log() {
 # the header), at most five answers in a row without checks; succeeds when
 # no check failed
 watch_checks() {
-    local name state elapsed link errors=0 last=$SECONDS begin=$SECONDS pending failed force
+    local name state elapsed link run errors=0 last=$SECONDS begin=$SECONDS pending failed force
     local -a runs=()
-    local -A seen=()
+    local -A seen=() known=()
     while true; do
         pr_checks "$1"
         if [[ -z "$PR_LINES" ]]; then
@@ -507,6 +529,15 @@ watch_checks() {
             continue
         fi
         errors=0 pending=0 failed=0
+        # progress first, so the last line of a finished job stands before its "pass"/"fail";
+        # every run seen pending stays known, because a finished run is no longer pending
+        force=0
+        ((SECONDS - last >= HEARTBEAT)) && force=1
+        mapfile -t runs < <(run_ids)
+        for run in "${runs[@]}"; do known[$run]=1; done
+        PROGRESS_SHOWN=0
+        ((${#known[@]} == 0)) || show_progress "$force" "${!known[@]}"
+        ((PROGRESS_SHOWN)) && last=$SECONDS
         while IFS=$'\t' read -r name state elapsed link; do
             : "$elapsed" "$link"
             if [[ "${seen[$name]:-}" != "$state" ]]; then
@@ -531,14 +562,7 @@ watch_checks() {
             failed_log
             return 1
         fi
-        force=0
-        ((SECONDS - last >= HEARTBEAT)) && force=1
-        mapfile -t runs < <(run_ids)
-        PROGRESS_SHOWN=0
-        ((${#runs[@]} == 0)) || show_progress "$force" "${runs[@]}"
-        if ((PROGRESS_SHOWN)); then
-            last=$SECONDS
-        elif ((force)); then
+        if ((force && ! PROGRESS_SHOWN && SECONDS - last >= HEARTBEAT)); then
             ci "$(date +%T)" "…" "" "${D}still running ($pending pending, $((SECONDS - begin)) s)${X}"
             last=$SECONDS
         fi
@@ -600,6 +624,8 @@ watch_run() {
         errors=0
         if [[ "$state" != "$previous" ]]; then
             previous="$state" last=$SECONDS
+            # the last line of each job that was seen running comes before the result (since v28)
+            [[ "$state" != completed* ]] || show_progress 0 "$1"
             case "$state" in
                 "completed success") ci "$(date +%T)" "run $1" "" "${G}✔ success${X}" ;;
                 completed*)          ci "$(date +%T)" "run $1" "" "${R}✘ ${state#completed }${X}" ;;
@@ -863,7 +889,10 @@ step_samecode() {
 
 step_install() {
     echo
-    if ask INSTALL "Install $TAG now (./install.sh $TAG)?"; then
+    if [[ "$INSTALL_CMD" == ./install.sh && ! -x ./install.sh ]]; then
+        # no installer in this project (e.g. a tool run from its clone): no question (v28)
+        note "this project has no ./install.sh - nothing to install"
+    elif ask INSTALL "Install $TAG now (./install.sh $TAG)?"; then
         # shellcheck disable=SC2086  # INSTALL_CMD may carry arguments
         timed "Installation $TAG" $INSTALL_CMD "$TAG"
         "$HOME/.local/bin/$TOOL" --version \

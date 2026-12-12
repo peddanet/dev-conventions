@@ -1,8 +1,8 @@
 ---
 title: "Engineering Conventions and Workflow Handover"
-subtitle: "Own command-line tools of peddanet - layout, git-flow release process, update command, live update, working with Claude (version 27)"
+subtitle: "Own command-line tools of peddanet - layout, git-flow release process, update command, live update, working with Claude (version 28)"
 author: "peddanet"
-date: "2026-11-30"
+date: "2026-12-12"
 abstract: |
   This handover is the single valid collection of the conventions decided in
   the first tool project (on a self-hosted Forgejo) in November 2026. It replaces the handover of
@@ -116,6 +116,14 @@ abstract: |
   gates of chapter 5 with the development venv, parallel tests and the
   check cache, and its privacy gate also reads private term sources, for
   terms that a tool derives itself and that stand in no list file.
+  Version 28 makes the installer a bundle file: `templates/install.sh`
+  installs a release tag with or without a clone, from several sources in
+  order (command line, the clone's origin, `install.conf`, the project
+  default, the last install), checks the commit of the tag and, when the
+  project names signers, its SSH signature, and leaves a copy of itself
+  for updates. It takes over the rules on secrets in the keyring and on
+  third-party upstream tools that stood only in the account skill, and
+  adds a rule that keeps repository, tag, artifact and skill in step.
   All
   commands run as the normal user unless stated.
 lang: en
@@ -144,6 +152,20 @@ header-includes:
    `dev-conventions-handover_v2_2026-11-21` and
    `directory-layout-rules_v2_2026-11-20`; all are fully contained here. It also replaces the older rule "own tools and their data live
    under `~/scripts` and `~/Projects`".
+4. **Changes v27 to v28:** chapter 2 (rule 14: secrets in the keyring;
+   rule 15: third-party upstream tools - both stood since December only in
+   the account skill), chapter 6 (installation pattern: the bundle file
+   `templates/install.sh`), chapter 7 (no install question without
+   `./install.sh`), chapter 9 (four rows), chapter 10 (rules for Claude:
+   command blocks with separators, commands that start from the state a
+   stopped run left, `git branch -D` only after switching away and with the
+   tip printed; the bundle-sync rule), chapter 11 (a finished CI job gets a
+   last progress line), chapter 12 (`--resume` and `--abandon` after a
+   stopped release), chapter 13 (second reference: the safe restart of a
+   download tool), Appendix C (item 42), Appendix F
+   (`templates/install.sh`, `manifests/install-body.sha256`, new tests),
+   glossary. Merge commits stay as decided in v24 (chapter 3). This version
+   replaces `dev-conventions-handover_v27_2026-11-30`.
 4. **Changes v26 to v27:** chapter 5 (the bundle checks itself:
    `scripts/check.sh` runs the seven gates - privacy, shell, format, lint,
    types, security, tests - with `.venv` from the extra `dev` of a new
@@ -317,7 +339,8 @@ own sub-folders below that:
 | Source code (git checkout) | `~/Projects/<tool>/` | - |
 | Installed program (venv of a release) | `~/.local/share/<tool>/venv/` | `XDG_DATA_HOME` (`~/.local/share`) |
 | Command for the shell | `~/.local/bin/<tool>` (link into the venv) | - (spec names `~/.local/bin`) |
-| Configuration (secrets: mode 600) | `~/.config/<tool>/<tool>.ini` | `XDG_CONFIG_HOME` (`~/.config`) |
+| Configuration (no secrets) | `~/.config/<tool>/<tool>.ini` | `XDG_CONFIG_HOME` (`~/.config`) |
+| Secrets (tokens, cookies, passwords) | desktop keyring (Secret Service, rule 14); fallback `~/.config/<tool>/secrets.ini`, mode 600 | - |
 | Privacy lists of the privacy gate | `~/.config/<tool>/privacy/denylist.txt`, `allowlist.txt` | `XDG_CONFIG_HOME` |
 | State: databases, logs, run history | `~/.local/state/<tool>/` | `XDG_STATE_HOME` (`~/.local/state`) |
 | Cache: re-creatable data (thumbnails ...) | `~/.cache/<tool>/` | `XDG_CACHE_HOME` (`~/.cache`) |
@@ -337,8 +360,9 @@ Rules:
    `~/scripts`); `~/scripts` keeps only small unversioned scripts.
 4. **Cache must be expendable:** the tool works if `~/.cache/<tool>/` is
    deleted and rebuilds what it needs.
-5. **Secrets** only in `~/.config/<tool>/`, mode 600, never in the
-   repository.
+5. **Secrets** in the desktop keyring (rule 14, since v28), never in the
+   repository, a data or archive folder or `<tool>.ini`; only without a
+   keyring backend in `~/.config/<tool>/secrets.ini`, mode 600.
 6. **`~/.local/bin` in `PATH`:** Ubuntu's `~/.profile` adds it only if the
    directory exists at login; a new `~/.local/bin` needs one logout/login.
 7. **Backup / new machine:** copy `~/Projects/`, `~/.config/<tool>/`,
@@ -487,6 +511,79 @@ Rules:
     of this bundle does), so the script is scanned exactly; an image
     without a source is read by text recognition. Nothing on the profile
     or in a public repository may hint at private content (rule 10).
+
+14. **Secrets in the keyring (since v28; in the account skill since
+    December 2026).** Every secret (API token, session cookie, bearer token,
+    password) is stored with the Python package `keyring` (Secret Service
+    backend: GNOME Keyring or KWallet, needs `secretstorage`):
+    `keyring.set_password("<tool>", "<platform>:<account>", value)`, read
+    with `get_password`, removed with `delete_password` only on explicit
+    request of the user.
+    * Commands: `<tool> secret set <platform>` reads the value from a hidden
+      prompt or standard input, never from an argument (arguments land in
+      the shell history and in `ps`); `<tool> secret check <platform>` says
+      present or missing and, if possible, valid or expired, and never
+      prints the value; `<tool> secret forget <platform>` asks `[y/N]`. The
+      GUI offers the same (CLI/GUI parity).
+    * Without a keyring backend (headless, SSH without session bus) the
+      fallback is `~/.config/<tool>/secrets.ini`, mode 600, created with
+      `os.open(..., 0o600)`; the tool prints a yellow `!` note that the
+      secret lies unencrypted in that file. Never a silent fallback.
+    * Migration: a new version finds an old secret (configuration file,
+      archive folder), writes it into the keyring, reads it back to verify,
+      then moves the old file with `LC_ALL=C mv -v --backup=numbered` into
+      `~/.local/state/<tool>/migrated/` (nothing is deleted) and reports
+      every step.
+    * Logs, error messages, manifests and test output never contain a
+      secret; tests use an in-memory keyring backend
+      (`keyring.set_keyring(...)`), never the real one.
+15. **Third-party upstream tools (since v28; in the account skill since
+    December 2026).** A tool that drives an external program or library it
+    does not own (gallery-dl, yt-dlp, an npm tool, ...) stays usable when the
+    upstream project disappears or breaks. Reference implementation: a
+    private download tool of the owner, 3.4.0 (`upstream.py`, `pins.py`, `mirror.py`,
+    `toolsetup.py`).
+    * **Pull mirror on the own Forgejo:** every upstream source repository
+      is a pull mirror (`root/<upstream-name>`, private, interval 24 h),
+      created once with `POST /api/v1/repos/migrate` (`"mirror": true`,
+      `"service": "git"`). The mirror follows the place of active
+      development (gallery-dl: Codeberg, not the GitHub copy).
+    * **Prune off, explicitly:** Forgejo creates pull mirrors with prune on
+      (`git fetch --tags --prune`), which deletes branches and tags that
+      upstream deleted. Right after creating: `PATCH
+      /api/v1/repos/<owner>/<repo>` with `{"enable_prune": false}`; the API
+      does not report the value back, so check the box in Settings ->
+      Mirror settings. Even with prune off a forced push upstream rewrites
+      the mirror's branches; the kept packages are the real protection.
+    * **Local working mirror** below `~/Projects/<upstream>-mirror`
+      (`<upstream>.git`, `packages/`, `mirror.json`), fetched with `git
+      fetch --no-prune --tags <source> +refs/*:refs/*` and
+      `GIT_TERMINAL_PROMPT=0` (stored credentials only). Nothing is deleted.
+    * **Sources with fallback:** own Forgejo mirror first, upstream second;
+      settings for the base address of the own mirrors (credentials in the
+      address are refused) and the mode `auto|internal|origin`; a one-off
+      source per command (`--url`).
+    * **Pinned version:** exactly one version per upstream in one place
+      (`pins.py`), never "latest" automatically. Raising a pin is a normal
+      release of the tool with its CHANGELOG entry, after a trial run.
+    * **Installable packages kept:** after every installation from the
+      registry the packages of the pinned version stay in `packages/`
+      (Python: `pip download --only-binary=:all:` of the package and its
+      dependencies; npm: the built `.tgz` plus the lock file of the tag).
+      Install order when the registry fails: registry -> kept packages (no
+      network) -> release tag of the local mirror, built from source. The
+      setup command can force the mirror path (`setup --from-mirror`).
+    * **Update notice, not update:** status, doctor and setup compare the
+      pin with the newest release tag of the local mirror and show the
+      changelog entries since the pin that concern the tool's platforms;
+      entries that look like the fix of an error line of the own run logs
+      of the last 90 days come first. A `notes` command lists everything;
+      the status points out a local mirror older than 7 days. The user
+      decides.
+    * Documentation: the user guide explains the mirror setup (including
+      prune off), the notice and how a pin is raised; the developer guide
+      shows the chain registry -> kept packages -> Forgejo mirror ->
+      upstream.
 
 # Repository and branching (git-flow)
 
@@ -848,19 +945,94 @@ lists the five slowest tests and the three slowest modules.
 
 # Installation pattern (`install.sh`)
 
-* Installs **only release tags** `vX.Y.Z` from the local Forgejo, never the
-  working tree, into `~/.local/share/<tool>/venv/`, and links
-  `~/.local/bin/<tool>`. A tag is installable only after it was pushed.
+Since v28 the installer is a bundle file: `templates/install.sh`, copied
+as `install.sh` into the root of every project. A project edits only the
+project block at its start; everything after the line `# --- end of project
+block (do not edit below) ---` is identical to the bundle. The hash of
+that part is in `manifests/install-body.sha256`; in a project:
+
+~~~bash
+sed '1,/^# --- end of project block/d' install.sh | sha256sum
+~~~
+
+The project block:
+
+~~~bash
+TOOL="example-tool"                  # command name, data folder, link
+PYTHON_MIN="3.12"                    # oldest Python the tool supports
+DEFAULT_REPO_URL=""                  # public repository, or empty: then install.conf names it
+ALLOWED_SIGNERS=""                   # "<principal> ssh-ed25519 AAAA..." per line, or empty
+PACKAGE_INDEX=""                     # default Python package index, or empty: PyPI
+SYSTEM_PACKAGES=""                   # more "command=apt-package" pairs, e.g. "ffmpeg=ffmpeg"
+POST_INSTALL=""                      # tool arguments run after the install, ";" between runs
+~~~
+
+A private host never goes into `DEFAULT_REPO_URL` (chapter 2, rule 13);
+such a source is named per user in `install.conf`.
+
+* **One file, with or without a clone.** The file can be downloaded alone
+  and started as normal user. It installs **only release tags** `vX.Y.Z`,
+  never a working tree, into `~/.local/share/<tool>/venv/` and links
+  `~/.local/bin/<tool>`.
+* **Sources, the first that answers** (each skipped source gets a note):
+  1. `--from URL|PATH`;
+  2. the clone the file lies in (its `pyproject.toml` names the tool): its
+     remote `origin`, so only pushed tags are installed;
+  3. the `REPO_URL` lines of `~/.config/<tool>/install.conf`, in their
+     order (e.g. GitHub first, then the Forgejo mirror);
+  4. `DEFAULT_REPO_URL` of the project block;
+  5. the source noted in `install.state` by the last install.
+* **`install.conf`** is read, never run: `REPO_URL=` (repeatable),
+  `PACKAGE_INDEX=`, `ALLOW_PUBLIC_INDEX=yes|no` (default no); a wrong line
+  stops with exit code 2 and `file:line`.
+* **Integrity:** `git clone --depth 1 --branch vX.Y.Z` into a temporary
+  folder; the fetched commit must be the one `git ls-remote` names for
+  the tag.
+* **Authenticity:** when `ALLOWED_SIGNERS` is set, `git verify-tag` with
+  `gpg.ssh.allowedSignersFile` must accept the tag (git 2.34 or later); an
+  unsigned tag or a foreign signer stops with exit code 4, without a way
+  around. Without signers the run says that authenticity is not checked.
+  Signing the tags in `tools/release.sh` follows in a later version; the
+  first downloaded `install.sh` brings the key itself (trust on first use).
+* **Python packages:** `PACKAGE_INDEX` first (`pip --index-url`, never
+  `--extra-index-url`, which asks PyPI first and opens the way for
+  dependency confusion); PyPI only with `ALLOW_PUBLIC_INDEX=yes`, with a
+  note.
+* **System packages:** `git`, `python3-venv` and the pairs of
+  `SYSTEM_PACKAGES` (`openssh-client` when signers are set) are checked
+  first; missing ones are listed with the full `sudo apt install ...`
+  command and the script ends with exit code 3. It never calls `sudo`.
+* Refuses to replace a file at `~/.local/bin/<tool>` that is not its own
+  link; a venv whose Python vanished is moved aside with
+  `mv --backup=numbered` and built again (nothing is deleted).
 * Checks that the installed program reports the version of the tag.
-* Rebuilds a venv whose Python vanished (system upgrade).
-* Writes menu entry and icon for tools with a GUI.
-* Removes what an older `install.sh` created (old venv, old link) - only
-  files it can prove it created itself.
-* Reference implementation: `install.sh` of the Forgejo reference project (1.1.x).
+* Leaves `~/.local/share/<tool>/install.sh` (a copy of itself, for updates
+  without a clone) and `~/.local/share/<tool>/install.state` (source, URL,
+  tag, commit, signature, date).
+* Runs the `POST_INSTALL` runs of the tool (e.g. `desktop-entry` for the
+  menu entry and icon the program writes itself, chapter 2 rule 10); a
+  failing run is a note, the release stays installed.
+* Moving from an old layout is the job of the new release at its first
+  start (chapter 2), not of the installer.
+* `--list` and `--latest` print only the tags; `<tool> update` step 1 uses
+  `~/.local/share/<tool>/install.sh --latest` and then the same file
+  without arguments.
+* Output in the look of chapter 2, rule 12: the file carries the output
+  functions of `tools/output.sh` itself, because a single downloaded file
+  cannot source a library; a test keeps them identical.
+* Exit codes: 0 installed, 1 failed, 2 wrong use or configuration, 3
+  system package missing, 4 authenticity not proven.
+* Tests: `tests/test_install_template.py` (15 tests, no network: bare
+  repositories as `file://`, a fake pip via `PIP_INSTALL_CMD`, signed tags
+  with throw-away SSH keys).
+* The earlier per-project installers of the GitHub projects are the model
+  of these rules; the template replaces them at the next release
+  (Appendix C, item 42).
 
 `tools/release.sh` offers the installation after a successful push and then
 shows `~/.local/bin/<tool> --version` with the full path, so an active
-development venv cannot shadow the result. By hand, as normal user:
+development venv cannot shadow the result. A project without `./install.sh`
+gets no question, only a note (since v28). By hand, as normal user:
 
 ~~~bash
 cd ~/Projects/<tool> && ./install.sh vX.Y.Z && ~/.local/bin/<tool> --version
@@ -1026,6 +1198,10 @@ then run `tools/release.sh`.
 | Incident | Cause | Rule |
 |---|---|---|
 | Half merge left on `develop` | the old script merged before the gates ran | gates run before any merge (now built in) |
+| Two rules (secrets in the keyring, third-party upstream tools) stood for weeks only in the account skill, in no tag and no handover | chats changed the skill directly | the repository is the only source; the skill is a copy of `skill/SKILL.md` of the newest tag; a test checks the versions, every chat compares the skill with the tag first (chapter 10, v28) |
+| A command chain could not delete the branch of a discarded patch and stopped after an `mv` had already run | the branch was still checked out after a stopped release; git refuses to delete it | commands start from the state a stopped run may have left; switch away before `git branch -D`; the next chain checks what already happened (chapter 10, v28) |
+| The CI progress never showed 100 % for a job | its last steps fell between two queries, and a finished job was skipped | a finished job that was seen running gets one last line with full bar and duration (chapter 11, v28) |
+| After a release stopped half-way, `<tool> update` accepted the next archive | the update script did not look at `.git/release-state` | a stopped release blocks every archive; `--resume` and `--abandon` (chapter 12, v28) |
 | `install.sh` ran after a failed release | commands given on separate lines | instructions are one chain joined with `&&` |
 | `git status --short` used as a guard | it exits 0 whether clean or not | a guard must exit non-zero on failure (`test`, `git diff --quiet`, `[[ -z "$(git status --porcelain)" ]]`) |
 | A chain stopped silently at `test` | `test` reports only by exit code | every guard prints why it stopped (pattern in chapter 10.5) |
@@ -1223,6 +1399,32 @@ Then review (chapter 8) and run `tools/release.sh` on the feature branch.
   is needed now, what it writes). A long command on one line cannot be
   read or taken apart by a person.
 * Every guard prints why it stops.
+* **Command blocks (v28):** every block starts with the separator
+  function and puts a visible box before each command, so the output of
+  each command can be told apart; the chain ends with an abort box:
+
+  ~~~bash
+  box() { printf '\n+%s+\n| %s\n+%s+\n' "$(printf -- '-%.0s' {1..74})" "$1" "$(printf -- '-%.0s' {1..74})"; } ; \
+  box "1/2 <command>: <expected output>" && \
+  <command> && \
+  box "2/2 <command>: <expected output>" && \
+  <command> || \
+  box "ABORT: a step failed - see the message above this box"
+  ~~~
+
+  Before the block Claude says what each command should print and why
+  (also why no output is the expected result); blocks carry the language
+  tag `bash`.
+* **Commands start from the state a previous run may have left (v28):**
+  the branch that is still checked out, files already moved, steps already
+  done. Before `git branch -D <branch>`, always switch away from that
+  branch first (`git switch develop`), because git refuses to delete the
+  checked-out branch ("cannot delete branch ... used by worktree"). When a
+  chain stopped half-way, the next chain first checks what already
+  happened (guards with a message) and does not repeat steps that changed
+  something. `git branch -D` only on the user's explicit request; before
+  it, print the branch tip (`git rev-parse --short <branch>`), so the
+  commits can be restored with `git branch <name> <hash>`.
 * Size limits of `find` are written in bytes (`-size +1048576c -size
   -1073741824c`), never with a unit for an upper limit: GNU `find` rounds
   the size up to whole units before comparing, so `-size -1G` matches only
@@ -1254,6 +1456,30 @@ Then review (chapter 8) and run `tools/release.sh` on the feature branch.
   and reports it as a finding.
 * For the four-eyes review Claude gives `tools/review.sh <base> <branch>`,
   not `git difftool`.
+* **The bundle stays in sync (v28).** The repository
+  `peddanet/dev-conventions` is the only source; the account skill is a
+  copy of `skill/SKILL.md` of the newest tag, never the other way round.
+  No chat changes the skill directly: a chat that needs a new rule writes
+  a copyable block "For the dev-conventions bundle (vN+1)", the user hands
+  it to the chat that builds the next version. A bundle version is done
+  only when all five steps are done:
+  1. patch archive with every touched file: handover
+     `docs/dev-conventions-handover_vN_<date>.md`, `skill/SKILL.md`, the
+     README section "New in vN", scripts, templates and tests, the
+     manifests (`manifests/make.sh`);
+  2. the user applies it (`git am`), the bundle gates pass
+     (`scripts/check.sh`), annotated tag `vN`, push;
+  3. the handover PDF built from the Markdown file;
+  4. the artifact "dev-conventions bundle vN (<date>)" republished;
+  5. the account skill renewed from `skill/SKILL.md` of the tag, byte for
+     byte (Claude proposes it, the user saves it).
+
+  `tests/test_versions.py` keeps the repository consistent (the version in
+  the skill = the handover file = the README section; the reference
+  SHA-256 values in the skill = the files). At the start of every chat
+  Claude compares the loaded skill with `skill/SKILL.md` of the newest
+  tag; a difference is reported with its lines before any work, and what
+  stands only in the skill is carried into the next version.
 * Where the bundle is kept, so that every chat finds the right one:
   - the repository `peddanet/dev-conventions` (public on GitHub since v26), clone
     `~/Projects/dev-conventions`; every bundle version is an annotated
@@ -1303,7 +1529,11 @@ step changes - a bar of the finished steps, done/total, the running step
 (e.g. `Run actions/setup-python@v6`, `gate: tests`, "queued for a
 runner") and the seconds since the job started; while nothing changes
 the progress lines are printed again every `RELEASE_HEARTBEAT` seconds,
-so a hanging step shows. Five answers in a row without checks stop it;
+so a hanging step shows. A job that finishes after it was seen running
+gets exactly one last line - full bar after success (else the steps that
+ran, without skipped ones), its duration from start to end - before the
+"pass" or "fail" of its check, because its last steps often fall between
+two queries (since v28). Five answers in a row without checks stop it;
 when a check is red it prints the last 40 lines of `gh run view <run>
 --log-failed` (sources 20, 27). The release check of a tag is watched the
 same way (`gh run view <run> --json status,conclusion` plus the progress
@@ -1568,6 +1798,16 @@ asks at most one question.
   versions already released are moved away as stale (since v25 to the
   releases folder; before, they were deleted); a newer one is refused
   with a note (the format of releases before the change).
+* **A stopped release (since v28):** when `tools/release.sh` stopped
+  half-way (its state in `.git/release-state`), no further archive is
+  applied: the run prints "STOP: a release stopped in <clone> - no archive
+  is applied" and the two commands `<tool> update --resume` (runs
+  `tools/release.sh --resume`, then moves the archive to the releases
+  folder) and `<tool> update --abandon` (runs `tools/release.sh
+  --abandon`; archive and branch stay, a note names `git switch develop &&
+  git branch -D <branch>`). Before `tools/release.sh` runs, the update
+  notes branch and archive in `.git/apply-release-archive`, so `--resume`
+  knows which archive it finishes. The ERR trap names both commands too.
 * **The `--yes`** is justified because the one question of `update` has
   already been answered; `tools/release.sh` itself still stops at every
   failed guard, gate or check.
@@ -1577,6 +1817,7 @@ asks at most one question.
 | step 1, step 2 as specified, `tools/release.sh --merge-only` | built in mediatools 1.14.0 (`src/mediatools/update/apply-release.sh`, 11 tests); shipped as reference `reference/mediatools-apply-release.sh`; for another tool: replace the tool name, repository URL and package path |
 | applied before, `mv --backup=numbered` | built and confirmed in real runs in filetag 0.3.1 and 0.3.2; since v24 also in `reference/mediatools-apply-release.sh` (not yet in mediatools itself) |
 | nothing deleted, applied before by blob hashes, `LC_ALL=C` | v25 in `reference/mediatools-apply-release.sh`; not yet in a project |
+| `--resume`, `--abandon`, no archive after a stopped release | v28 in `reference/mediatools-apply-release.sh` (4 tests in `tests/test_reference_apply_release.py`); from session-snap |
 
 # Live update of a running process
 
@@ -1660,6 +1901,17 @@ user / update          <tool> reload                running job (PID 4711, relea
   on its next start (the menu entry points to the link in
   `~/.local/bin`).
 * It applies to POSIX systems; on Windows `exec` behaves differently.
+
+## Second reference: safe restart of a download tool (v28)
+
+A private download tool of the owner (3.22.0) shows the same idea for a tool with a GUI and
+detachable download runs: a restart of the GUI does not wait for the
+downloads; its own runs are detached (signal, output into a console file)
+and the new GUI adopts them; the update plan "as soon as it fits" stops a
+run after its current file, installs, notes what to resume and the new GUI
+continues it; a stall watch marks a run without progress for 10 minutes.
+Projects with long download or conversion runs take this as their model
+next to mediatools.
 
 ## Applying it to another tool
 
@@ -2138,6 +2390,24 @@ exit 1
     `reference/mediatools-apply-release.sh`). No byte-copied bundle file
     changed; `tools/bundle.sha256` stays.
 
+42. Bundle v28, every project:
+    * `install.sh` from `templates/install.sh` (fill in the project block;
+      a private host goes into `~/.config/<tool>/install.conf`, never into
+      the file); a former own installer is replaced; old-layout moves go
+      into the program's first start (chapter 6); check the part after the
+      project block with `sed '1,/^# --- end of project block/d' install.sh
+      | sha256sum` against `manifests/install-body.sha256`;
+    * `<tool> update` step 1 uses `~/.local/share/<tool>/install.sh
+      --latest` and then that file, so users without a clone get updates;
+    * `tools/release.sh` (both variants) and `tests/test_release_tools.py`
+      byte for byte (no install question without `./install.sh`; GitHub:
+      last progress line of a finished job); `tools/bundle.sha256` from the
+      new manifest;
+    * a project with `<tool> update`: `--resume` and `--abandon` as in
+      `reference/mediatools-apply-release.sh`;
+    * secrets in the keyring and third-party upstream tools (chapter 2,
+      rules 14 and 15), if not done yet.
+
 # Appendix D and E - moved to their project
 
 Up to v25 these appendices held notes of one tool (the commands of one push
@@ -2152,7 +2422,12 @@ project (chapter 2, rule 13).
 | `templates/check-venv.sh` | top of `tools/check.sh`, after `cd` to the project root | activation of the development venv for the check only (chapter 5) |
 | `templates/check-cache.sh` | three blocks into a project's own `tools/check.sh` (places named in the file) | since v23 every gate once per tree (chapter 5); the same code is part of `templates/check.sh` |
 | `tools/github/release.sh` | `tools/release.sh` (GitHub projects) | release script with pull requests and required checks (chapter 11) |
-| `tests/test_release_tools_github.py` | `tests/test_release_tools.py` (GitHub projects) | its 45 tests with a fake `gh` (behaves like gh 2.45) and a bare origin that can refuse direct pushes like a protection rule; since v21 copied unchanged (it finds `tools/release.sh` itself) |
+| `templates/install.sh` | `install.sh` (every project; edit only the project block) | stand-alone installer (chapter 6); since v28 |
+| `manifests/install-body.sha256` | - (compare) | SHA-256 of the part of `templates/install.sh` after the project block; written by `manifests/make.sh` |
+| `tests/test_install_template.py` | - | its 15 tests: sources in order, `install.conf`, signed tags, package index, system packages, foreign link, copy and state |
+| `tests/test_reference_apply_release.py` | - | its 4 tests of `--resume`, `--abandon` and the refusal after a stopped release |
+| `tests/test_versions.py` | - | keeps skill, handover and README of the repository at the same version (chapter 10) |
+| `tests/test_release_tools_github.py` | `tests/test_release_tools.py` (GitHub projects) | its 48 tests with a fake `gh` (behaves like gh 2.45) and a bare origin that can refuse direct pushes like a protection rule; since v21 copied unchanged (it finds `tools/release.sh` itself) |
 | `templates/bundle_tests.py` | `tools/bundle_tests.py`, loaded from `tests/conftest.py` | skips the tests of unchanged bundle files (chapter 5) |
 | `tools/answers.sh` | `tools/answers.sh` (sourced by both `release.sh` variants and `check.sh`) | answers given in advance (chapter 11) |
 | `examples/release.conf.sample` | `~/.config/dev-conventions/release.conf` or `~/.config/<tool>/release.conf` | every key with its default |
@@ -2170,7 +2445,7 @@ project (chapter 2, rule 13).
 | `tests/test_output_demo.py` | - | its 7 tests: plain text in a pipe, colour rules, failing gate, units, title width, English dialogs, library leaves the caller alone |
 | `tools/review.sh` | `tools/review.sh` (every project) | four-eyes review: two refs as real copies in Beyond Compare, sides named (chapter 8) |
 | `tests/test_review.py` | `tests/` | its 4 tests with a fake `bcompare` |
-| `reference/mediatools-apply-release.sh` | - (reference) | update command of mediatools 1.14.0: newer release, then patch archives (chapter 12); since v24 with archives applied before and `mv --backup=numbered` from filetag; since v25 nothing deleted, applied before also by blob hashes |
+| `reference/mediatools-apply-release.sh` | - (reference) | update command of mediatools 1.14.0: newer release, then patch archives (chapter 12); since v24 with archives applied before and `mv --backup=numbered` from filetag; since v25 nothing deleted, applied before also by blob hashes; since v28 `--resume`/`--abandon` after a stopped release |
 | `templates/selfrestart.py` | `src/<package>/core/selfrestart.py` | class `SelfRestart`: builds the switch command line, probes the installed release, replaces the process (chapter 13); set `PACKAGE` |
 | `tests/test_selfrestart_template.py` | `tests/` | its tests (fake installed release, command line, rejection, failing `execv`) |
 
@@ -2354,6 +2629,28 @@ web search on that date.
     [fetched 2026-11-30]
 
 # Glossary
+
+**Allowed signers** - list of public SSH keys with a name each, given to
+`git verify-tag` as `gpg.ssh.allowedSignersFile`; a tag is accepted only
+with a signature of one of them (chapter 6).
+
+**Dependency confusion** - attack in which pip takes a package of the same
+name from the public index instead of the own one; avoided with
+`--index-url` instead of `--extra-index-url` (chapter 6).
+
+**`install.conf`** - per-user file `~/.config/<tool>/install.conf` with the
+sources of the installer; read, never run (chapter 6).
+
+**Keyring (Secret Service)** - the desktop's encrypted store for secrets
+(GNOME Keyring, KWallet), used through the Python package `keyring`
+(chapter 2, rule 14).
+
+**Pull mirror** - repository on the own Forgejo that fetches another
+repository at a fixed interval; read-only until it is converted (chapter 2,
+rule 15).
+
+**Trust on first use** - the first contact is trusted (here: the key that
+the first downloaded `install.sh` brings); every later check builds on it.
 
 **Term source** - a line of `~/.config/dev-conventions/privacy/sources.txt`
 that gives the bundle's privacy gate terms from outside the list files:

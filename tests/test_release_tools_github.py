@@ -134,11 +134,25 @@ if cmd == ["run", "view"] and opt("--json") == "jobs":
     count = int(open(views, encoding="utf-8").read()) if os.path.exists(views) else 0
     open(views, "w", encoding="utf-8").write(str(count + 1))
     names = ["Set up job", "Run actions/setup-python@v6", "gate: privacy", "gate: tests"]
-    if count == 0:
+    finish = os.environ.get("FAKE_GH_JOB_DONE") or os.environ.get("FAKE_GH_JOB_FAIL")
+    if finish:
+        names.append("Complete job")  # five steps: the last ones fall between two queries
+    if finish and count >= 2:
+        failed = bool(os.environ.get("FAKE_GH_JOB_FAIL"))
+        steps = [{"name": n, "status": "completed", "conclusion": "success"} for n in names[:3]]
+        steps.append({"name": names[3], "status": "completed",
+                      "conclusion": "failure" if failed else "success"})
+        steps.append({"name": names[4], "status": "completed",
+                      "conclusion": "skipped" if failed else "success"})
+        job = {"name": "gates (3.14)", "status": "completed",
+               "conclusion": "failure" if failed else "success",
+               "startedAt": "2026-11-26T10:00:00Z", "completedAt": "2026-11-26T10:01:03Z", "steps": steps}
+    elif count == 0:
         job = {"name": "gates (3.14)", "status": "queued", "startedAt": None, "steps": []}
     else:
         steps = [{"name": n, "status": "completed", "conclusion": "success"} for n in names[:3]]
         steps.append({"name": names[3], "status": "in_progress", "conclusion": ""})
+        steps += [{"name": n, "status": "queued", "conclusion": ""} for n in names[4:]]
         job = {"name": "gates (3.14)", "status": "in_progress",
                "startedAt": "2026-11-26T10:00:00Z", "steps": steps}
     print(json.dumps({"jobs": [{"name": "gates (3.12)", "status": "completed", "steps": []}, job]}))
@@ -365,6 +379,20 @@ def test_merge_only_with_yes(repo: tuple[Path, dict[str, str]]) -> None:
     assert "v1.2.0" not in sh(work, env, "git", "ls-remote", "--tags", "origin").stdout
 
 
+def test_no_install_question_without_install_sh(repo: tuple[Path, dict[str, str]]) -> None:
+    """A project without ./install.sh gets no install question, only a note (bundle v28).
+
+    Args:
+        repo: Prepared clone (fixture).
+    """
+    work, env = repo
+    env = {key: value for key, value in env.items() if key != "INSTALL_CMD"}
+    commit(work, env, "feature/a", "develop", "a.txt")
+    done = release(work, env, "minor", "-m", "No installer", "--yes")
+    assert "this project has no ./install.sh - nothing to install" in done.stdout
+    assert "Install later" not in done.stdout and "Install v1.2.0 now" not in done.stdout
+
+
 def test_feature_then_release_and_install(repo: tuple[Path, dict[str, str]]) -> None:
     """A collected and a new feature are released as minor, merged back and installed.
 
@@ -424,7 +452,7 @@ def test_feature_with_part_from_update(repo: tuple[Path, dict[str, str]]) -> Non
     """
     work, env = repo
     commit(work, env, "feature/a", "develop", "a.txt")
-    done = release(work, env, "minor", "-m", "Sofort", "--yes")
+    done = release(work, env, "minor", "-m", "At once", "--yes")
     assert "-> v1.2.0 from develop" in done.stdout and "Bit-identical: YES" in done.stdout
     assert remote(work, env, "refs/tags/v1.2.0")
 
@@ -847,6 +875,38 @@ def test_progress_of_running_jobs(repo: tuple[Path, dict[str, str]]) -> None:
     assert len(queued) == 1 and "gates (3.14)" in queued[0] and "0/0" in queued[0]
     assert len(running) == 1 and "3/4" in running[0] and "█" in running[0] and " s" in running[0]
     assert not any("gates (3.12)" in line and "/" in line for line in done.stdout.splitlines())
+
+
+def test_finished_job_gets_a_last_line(repo: tuple[Path, dict[str, str]]) -> None:
+    """A job whose last steps fell between two queries still ends with a full line before "pass".
+
+    Args:
+        repo: Prepared clone (fixture).
+    """
+    work, env = repo
+    commit(work, env, "feature/a", "develop", "a.txt")
+    done = release(work, env | {"FAKE_GH_STATES": "pending,pending,pending,pass", "FAKE_GH_JOB_DONE": "1"},
+                   "--merge-only", "--yes")
+    lines = done.stdout.splitlines()
+    last = [i for i, line in enumerate(lines) if "gates (3.14)" in line and "5/5" in line]
+    assert len(last) == 1, done.stdout
+    assert "█" * 12 in lines[last[0]] and "63 s" in lines[last[0]] and "done" in lines[last[0]]
+    passed = [i for i, line in enumerate(lines) if "gates (3.14)" in line and "✔ pass" in line]
+    assert passed and last[0] < passed[0]
+
+
+def test_failed_job_shows_the_steps_that_ran(repo: tuple[Path, dict[str, str]]) -> None:
+    """A failed job ends with the number of steps that ran (skipped ones do not count).
+
+    Args:
+        repo: Prepared clone (fixture).
+    """
+    work, env = repo
+    commit(work, env, "feature/a", "develop", "a.txt")
+    stopped = release(work, env | {"FAKE_GH_STATES": "pending,pending,pending,fail", "FAKE_GH_JOB_FAIL": "1"},
+                      "--merge-only", "--yes", check=False)
+    assert stopped.returncode != 0
+    assert any("gates (3.14)" in line and "4/5" in line for line in stopped.stdout.splitlines())
 
 
 def test_heartbeat_repeats_progress(repo: tuple[Path, dict[str, str]]) -> None:

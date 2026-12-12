@@ -207,6 +207,20 @@ def test_feature_push_develop_only(repo: tuple[Path, dict[str, str]]) -> None:
     assert "v1.2.0" not in remote_tags(work, env)
 
 
+def test_no_install_question_without_install_sh(repo: tuple[Path, dict[str, str]]) -> None:
+    """A project without ./install.sh gets no install question, only a note (bundle v28).
+
+    Args:
+        repo: Prepared clone (fixture).
+    """
+    work, env = repo
+    env = {key: value for key, value in env.items() if key != "INSTALL_CMD"}
+    commit(work, env, "feature/a", "develop", "a.txt")
+    done = release(work, env, "minor", "-m", "No installer", "--yes")
+    assert "this project has no ./install.sh - nothing to install" in done.stdout
+    assert "Install later" not in done.stdout and "Install v1.2.0 now" not in done.stdout
+
+
 def test_feature_then_release_and_install(repo: tuple[Path, dict[str, str]]) -> None:
     """Two collected features are released as minor with message, pushed and installed.
 
@@ -261,7 +275,7 @@ def test_feature_with_part_releases_at_once(repo: tuple[Path, dict[str, str]]) -
     """
     work, env = repo
     commit(work, env, "feature/a", "develop", "a.txt")
-    done = release(work, env, "minor", "-m", "Sofort", stdin="n\n")
+    done = release(work, env, "minor", "-m", "At once", stdin="n\n")
     assert "-> v1.2.0" in done.stdout and "Not pushed" in done.stdout
     assert "v1.2.0" in sh(work, env, "git", "tag").stdout
     assert "v1.2.0" not in remote_tags(work, env)
