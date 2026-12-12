@@ -204,11 +204,11 @@ SOURCES=()       # "kind<TAB>url"
 if [[ -n "$FROM" ]]; then
     SOURCES+=("--from"$'\t'"$FROM")
 else
-    top="$(git -C "$(dirname "$SELF")" rev-parse --show-toplevel 2>/dev/null || true)"
-    if [[ -n "$top" && -f "$top/pyproject.toml" ]] \
-            && grep -qE "^name *= *\"$TOOL\"" "$top/pyproject.toml"; then
-        origin="$(git -C "$top" remote get-url origin 2>/dev/null || true)"
-        [[ -n "$origin" ]] || die 2 "clone $top has no remote \"origin\": only pushed tags are installed"
+    toplevel="$(git -C "$(dirname "$SELF")" rev-parse --show-toplevel 2>/dev/null || true)"
+    if [[ -n "$toplevel" && -f "$toplevel/pyproject.toml" ]] \
+            && grep -qE "^name *= *\"$TOOL\"" "$toplevel/pyproject.toml"; then
+        origin="$(git -C "$toplevel" remote get-url origin 2>/dev/null || true)"
+        [[ -n "$origin" ]] || die 2 "clone $toplevel has no remote \"origin\": only pushed tags are installed"
         SOURCES+=("clone origin"$'\t'"$origin")
     fi
     for url in "${CONF_URLS[@]}"; do SOURCES+=("install.conf"$'\t'"$url"); done

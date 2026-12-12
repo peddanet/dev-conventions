@@ -947,7 +947,7 @@ lists the five slowest tests and the three slowest modules.
 
 Since v28 the installer is a bundle file: `templates/install.sh`, copied
 as `install.sh` into the root of every project. A project edits only the
-project block at its top; everything after the line `# --- end of project
+project block at its start; everything after the line `# --- end of project
 block (do not edit below) ---` is identical to the bundle. The hash of
 that part is in `manifests/install-body.sha256`; in a project:
 
