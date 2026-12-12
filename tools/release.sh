@@ -162,7 +162,10 @@ step_push() {
     state_save install
 }
 step_install() {
-    if ask INSTALL "Install $TAG now (./install.sh $TAG)?"; then
+    if [[ "$INSTALL_CMD" == ./install.sh && ! -x ./install.sh ]]; then
+        # no installer in this project (e.g. a tool run from its clone): no question (v28)
+        note "this project has no ./install.sh - nothing to install"
+    elif ask INSTALL "Install $TAG now (./install.sh $TAG)?"; then
         $INSTALL_CMD "$TAG"
         "$HOME/.local/bin/$TOOL" --version \
             || note "Warning: $HOME/.local/bin/$TOOL --version failed" >&2
