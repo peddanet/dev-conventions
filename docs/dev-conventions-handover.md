@@ -1,6 +1,6 @@
 ---
 title: "Engineering Conventions and Workflow Handover"
-subtitle: "Own command-line tools of peddanet - layout, git-flow release process, update command, live update, working with Claude (version 29)"
+subtitle: "Own command-line tools of peddanet - layout, git-flow release process, update command, live update, working with Claude (version 30)"
 author: "peddanet"
 date: "2026-12-12"
 abstract: |
@@ -131,6 +131,12 @@ abstract: |
   ambiguous bare words in every repository text, and keeps the handover
   Markdown and its PDF without version in their names next to each other,
   checked by a test that the PDF was built from exactly that Markdown.
+  Version 30 adds chapter 14, forks of other people's projects: upstream's
+  rules win, nothing of the conventions enters a pull request, the gates
+  live on an orphan branch of the fork with templates in `templates/fork/`,
+  the privacy scan reads only the shared and the project's lists and only
+  our own changes, the security gate fails only on new advisories, and the
+  fork of pivot is the worked reference.
   All
   commands run as the normal user unless stated.
 lang: en
@@ -1294,6 +1300,8 @@ GitHub; the default is `off`.
 | The handover PDF was delivered several times built from an older Markdown | the PDF was built by hand at a moment of Claude's choosing, once before the last patch | the PDF lies in the repository next to the Markdown and names its SHA-256; a test fails while they differ, so an outdated PDF cannot be pushed (chapter 10, v29) |
 | The bundle's privacy gate stopped on a commit message and two code lines | an ambiguous short English word stood alone; the owner's private term lists reject it, and a bare allow-list entry would hide it everywhere | the wording rule: the two words never stand alone in a repository text, `tests/test_wording.py` checks every file (chapter 10, v29) |
 | `install.sh` ran after a failed release | commands given on separate lines | instructions are one chain joined with `&&` |
+| Fork of pivot (v30): the first privacy run of the fork had 21 findings, none of them ours | the scan read every upstream file and the lists of every tool | a fork scans only its own changes with the shared and the project's lists (chapter 14) |
+| Fork of pivot (v30): pushing the gates branch failed in a hook | the pre-push hook inherits `GIT_DIR` of the pushing worktree | gate scripts unset the git variables of the calling hook (chapter 14) |
 | `git status --short` used as a guard | it exits 0 whether clean or not | a guard must exit non-zero on failure (`test`, `git diff --quiet`, `[[ -z "$(git status --porcelain)" ]]`) |
 | A chain stopped silently at `test` | `test` reports only by exit code | every guard prints why it stopped (pattern in chapter 10.5) |
 | `tools/same-code.sh` called before the patch that adds it | instruction ignored the order of delivery | a command may only use what is already in the user's tree |
@@ -1605,6 +1613,10 @@ Then review (chapter 8) and run `tools/release.sh` on the feature branch.
     refuses them) and a page with their SHA-256. Claude republishes it
     after every tag; when its title names an older version than the
     newest tag, it is outdated and Claude says so.
+- **Forks of other people's projects** (chapter 14, v30): read upstream's
+  contribution rules first; nothing of the conventions enters the pull
+  request; the gates live on the orphan branch `tooling/gates`; remotes
+  over SSH; texts for upstream are prepared as files, the owner publishes.
 
 # Forgejo and GitHub
 
@@ -2040,6 +2052,198 @@ next to mediatools.
 4. Test: a fake installed release that answers `--version`, a request
    before a unit, the switch command line, the rejection for the same
    version and for a failing probe.
+
+# Forks of other people's projects
+
+New in v30. The rest of this handover is written for the owner's own tools.
+This chapter says what of it applies when the code belongs to someone else
+and the work is meant to go back to them as pull requests. The reference
+case is the fork `peddanet/pivot` of `Sigma-studios/pivot` (an Alt+Tab
+switcher with live previews for the COSMIC desktop, written in Rust), built
+in one session on 2026-12-12; every rule below happened there first.
+
+## When this chapter applies
+
+A fork of a repository the owner does not maintain, where changes are
+offered upstream. A fork kept only for private use with no plan to send
+anything back is a project of its own and follows the rest of the handover.
+
+## Upstream's rules win
+
+1. Read what upstream asks for before the first change: `CONTRIBUTING`,
+   pull request template, code of conduct, the CI workflow, the style of the
+   commit history. pivot had none of the documents; binding were its CI
+   (`cargo build --locked --release`, `cargo test --locked`,
+   `cargo clippy --locked -- -D warnings`, a Nix build) and short English
+   commit subjects in the imperative.
+2. Nothing of the conventions enters the pull request: no `tools/`, no
+   `.githooks/`, no `CHANGELOG.md` of ours, no README section "How this
+   project is built", no reformatting of upstream code. A pull request that
+   changes upstream's process is rejected for that alone.
+3. What still applies, because it concerns only our side: the no-reply
+   identity (chapter 3), English in everything we write (rule 1b), the
+   wording rule (chapter 10), feature branches with one owner, patch
+   archives with `patch.info` (chapter 10), complete command chains with
+   loud guards, the privacy and the security check of our own changes.
+4. Where a convention contradicts upstream, upstream wins and the
+   deviation is written down (see the table of the gates below).
+
+## Layout of the fork
+
+| Item | Value | Why |
+|---|---|---|
+| Clone | `~/Projects/<repo>` | chapter 2 |
+| `origin` | the fork, **SSH address** (`git@github.com:peddanet/<repo>.git`) | an HTTPS remote asks for user name and password on push, which GitHub refuses |
+| `upstream` | the original, HTTPS, push disabled: `git remote set-url --push upstream DISABLED` | nothing can be pushed there by mistake |
+| Identity | `peddanet` / `2825623+peddanet@users.noreply.github.com`, set in the clone | chapter 3 |
+| Feature branch | `feature/<name>` from `upstream/main` | the pull request compares with upstream's branch |
+| Independent fix | `hotfix/<name>` from `upstream/main`, its own small pull request | a security update must not wait for a feature discussion |
+| Gates | orphan branch `tooling/gates`, worktree `~/Projects/<repo>-gates` | shares no history with upstream, so it can never enter a pull request; versioned in the fork |
+| Hook | `git config core.hooksPath ~/Projects/<repo>-gates/hooks` (clone only) | every push runs the gates |
+
+Fork settings, once, normal user, with `gh` logged in:
+
+~~~bash
+gh api --silent -X PATCH repos/peddanet/<repo> \
+    -F allow_merge_commit=true -F allow_squash_merge=false -F allow_rebase_merge=false \
+    -F delete_branch_on_merge=true -F has_issues=true && \
+gh api --silent -X PUT repos/peddanet/<repo>/actions/permissions \
+    -F enabled=true -f allowed_actions=all
+~~~
+
+GitHub switches Actions off in a new fork. Enable them before the first
+push, otherwise upstream's CI does not run for it. No branch protection on
+the fork's `main`: it follows upstream and protection would block that.
+
+## Private gates on an orphan branch
+
+Templates: `templates/fork/check.sh`, `templates/fork/fork_privacy_scan.py`
+(copied as `privacy_scan.py`), `templates/fork/pre-push.sh` (copied as
+`hooks/pre-push`), plus `tools/output.sh` byte for byte. Only the
+project block of `check.sh` is edited (`UPSTREAM_REF`, `TOOL`, `MARKER`)
+and, for a language other than Rust, the commands in `run_gate`, which are
+always upstream's own CI commands. Setup, normal user:
+
+~~~bash
+b=~/Projects/dev-conventions && \
+g=~/Projects/<repo>-gates && \
+cd ~/Projects/<repo> && \
+git worktree add --orphan -b tooling/gates "$g" && \
+cp "$b"/templates/fork/check.sh "$g"/ && \
+cp "$b"/templates/fork/fork_privacy_scan.py "$g"/privacy_scan.py && \
+cp "$b"/tools/output.sh "$g"/ && \
+mkdir -p "$g"/hooks && \
+cp "$b"/templates/fork/pre-push.sh "$g"/hooks/pre-push && \
+printf '%s\n' '__pycache__/' '*.pyc' > "$g"/.gitignore && \
+git -C "$g" add -A && \
+git -C "$g" commit -m "Private quality gates for this fork" && \
+git config core.hooksPath "$g"/hooks
+~~~
+
+`git worktree add --orphan` needs git 2.42 or newer. `check.sh` always
+checks the main worktree (the clone), whichever worktree pushes, and drops
+`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and `GIT_PREFIX` first: a hook
+inherits them from the push, and they override every `git -C <path>`.
+
+## The seven gates in a fork
+
+| Gate | In a fork | Deviation from chapter 5 and the reason |
+|---|---|---|
+| privacy | `privacy_scan.py --tool <tool> --own-since upstream/main` | only our own work, see below |
+| shell | shellcheck of upstream's scripts and of the gates branch | none |
+| format | `git diff --check` of our changes (whitespace errors) | upstream's formatter rules, not ours; pivot was not formatted with rustfmt (157 differences on `main`), so a format gate would have rewritten upstream's code |
+| lint | upstream's linter at upstream's level (`cargo clippy --locked --all-targets -- -D warnings`) | `--all-targets` is stricter than upstream's CI and still passes |
+| types | the compiler (`cargo build --locked --release`) | Rust has no separate type checker |
+| security | `cargo audit` (RustSec), new advisories only | see below |
+| tests | upstream's test command | branch coverage of 90 % is not measured: most of pivot drives a Wayland compositor and runs only under one; the logic we added (layout, configuration) got unit tests |
+
+The check cache of chapter 5 applies; its key also holds the commit of the
+gates branch, so new gates run once in full.
+
+## Privacy in a fork
+
+- **Lists (bundle v29):** the shared lists in `~/.config/dev-conventions/privacy/`
+  plus the project's own in `~/.config/<tool>/privacy/` (`--tool <tool>`),
+  never the lists of other tools. The bundle's own scan reads all of them
+  because the bundle describes every project; a project does not.
+- **Files:** only what we add. `--own-since upstream/main` scans the lines
+  added since the merge base (working tree included, line numbers kept),
+  and new or changed binary files whole. Upstream's files, screenshots and
+  history are theirs to publish.
+- **Messages and identities:** only of the commits upstream does not have.
+  Upstream's authors use real addresses; ours must be no-reply.
+- **Orphan branch:** it has no merge base with upstream; the scan says so and
+  reads every file of it.
+- **Wording rule (chapter 10):** our lines use start/end, first/last,
+  upper/lower, head/tail. Upstream's code (pivot's layer anchors) is not
+  ours to change.
+
+## Security: new versus inherited advisories
+
+`cargo audit` compares `Cargo.lock` with the RustSec database. Upstream's lock
+file may already carry advisories; failing on those would block every push
+for something the fork did not cause. The gate reads the advisory IDs of
+our `Cargo.lock` and of `upstream/main:Cargo.lock`: a new one fails, an
+inherited one is printed as a yellow `!` note. `cargo audit` exits 1 when
+it finds something, so its JSON is read with the exit code ignored, and a
+missing or broken report still fails through the JSON parser. An inherited
+advisory with a fix becomes its own small pull request (pivot: serde_json
+1.0.154 to 1.0.157, three advisories, only `Cargo.lock` changed).
+`cargo install cargo-audit --locked` compiles once, about two minutes;
+say so before a chain installs it.
+
+## Deliveries from Claude
+
+| What | Form | Guard |
+|---|---|---|
+| Commits for a feature or fix branch | patch archive (chapter 10), `patch.info` with `base=upstream/main` or `base=origin/<branch>` | tree hash of the base and of the result |
+| The gates branch | `git bundle` of `tooling/gates`, later ones incremental (`<old>..tooling/gates`) | tree hash after `git merge --ff-only FETCH_HEAD` |
+| Texts for upstream (issue, pull request) | Markdown files in the archive | read by the owner before `gh ... --body-file` |
+
+Publishing upstream is visible to others; Claude prepares it, the owner
+runs it:
+
+~~~bash
+gh pr create --repo <owner>/<repo> --base main --head peddanet:<branch> \
+    --title "<title>" --body-file <file> && \
+gh issue create --repo <owner>/<repo> --title "<title>" --body-file <file>
+~~~
+
+## Contributing upstream
+
+1. Build on the fork first, so the question to upstream comes with a
+   working branch to look at.
+2. Open an issue that describes each change, how it was tested (and what
+   was not: pivot's touch screen path, no hardware), which defaults change
+   for everyone, and asks one PR or several.
+3. Independent fixes (security updates, typos) go as their own small
+   pull request at once.
+4. The feature pull request follows the answer in the issue. Behaviour that
+   changes for every user (pivot: what releasing Alt does) is an option
+   whose default is upstream's current behaviour.
+
+## Reference: the pivot fork
+
+| Step | Result |
+|---|---|
+| Analysis | grid grew past the screen edge after `min_thumbnail_height`; `wl_keyboard.repeat_info` ignored, so a held Tab stepped once; no `wl_touch` |
+| Feature branch, 4 commits | rows scroll with a draggable scrollbar and follow the selection; client-side key repeat that speeds up after one second; option `keep_open` (`never` default, `when-shown`, `always`); touch; wording of our lines |
+| Gates branch, 4 commits | the templates of this chapter; v1 scanned all of upstream, v2 only own changes, v3 the lists of bundle v29, v4 the hook fix |
+| Hotfix branch | `serde_json` 1.0.157, own pull request |
+| Issue | four features, test status, three questions on defaults and splitting |
+
+## Lessons from the pivot fork
+
+| Incident | Cause | Rule |
+|---|---|---|
+| `git push` asked for user name and password | Claude's delivery script added `origin` as an HTTPS address; the fork had been set up with an SSH key before | forks get SSH remotes; check the previous setup in the chat history before writing remotes |
+| The first privacy run had 21 findings, none ours | the scan read every file of upstream (its screenshots) and the lists of every tool | fork scan: own changes only, shared and project lists only (bundle v29) |
+| The security gate failed on the first run | upstream's lock file already had three advisories | new advisories fail, inherited ones are notes and become their own pull request |
+| The gate stopped without a result line | `cargo audit` exits 1 when it finds something; with `pipefail` the reading of its JSON failed too | read the report with the exit code ignored; fail through the parser |
+| Two gates could have passed although their first step failed | inside `run_gate ... \|\| code=$?` `set -e` does not act | every step in a gate function returns on failure itself (`\|\| return`) |
+| Pushing the gates branch failed in the privacy gate with a missing file | the pre-push hook inherits `GIT_DIR` of the pushing worktree, which overrode `git -C <clone>` | `check.sh` unsets the git variables of the calling hook; the test pushes through the real hook |
+| A `.pyc` file was committed to the gates branch | a syntax check with `py_compile` and `git add -A` without `.gitignore` (the lesson of v17 again) | `.gitignore` in every branch Claude creates, `PYTHONDONTWRITEBYTECODE=1`, list the files of a commit before delivering |
+| Claude built the gates after bundle v28 while the repository already had v29 | the account skill still described v28 | step 0 of every chat: fetch the newest tag and compare it with the skill (chapter 10) |
 
 # Appendix A - `tools/release.sh` (generic)
 

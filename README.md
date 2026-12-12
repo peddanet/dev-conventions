@@ -1,4 +1,4 @@
-# dev-conventions bundle v29 (2026-12-12)
+# dev-conventions bundle v30 (2026-12-12)
 
 Everything of the engineering conventions that can be copied unchanged into
 another project. It replaces bundle v13 and with it the handovers v1 to v13 and
@@ -10,6 +10,7 @@ another project. It replaces bundle v13 and with it the handovers v1 to v13 and
 | `tools/release.sh` | `tools/release.sh` | git-flow integration and release by branch type (Forgejo variant; dialogs in English since v10) |
 | `tools/github/release.sh` | `tools/release.sh` (GitHub projects) | GitHub variant - pull requests, required checks, `--merge-only`; since v9 it polls for the registration of the checks and times every step; dialogs in English since v10 |
 | `templates/install.sh` | `install.sh` (edit only the project block) | new in v28: stand-alone installer - one file, with or without a clone; sources in order (`--from`, clone origin, `install.conf`, project default, last install), commit check, SSH-signed tags, package index, copy of itself and `install.state` for updates |
+| `templates/fork/check.sh`, `templates/fork/fork_privacy_scan.py`, `templates/fork/pre-push.sh` | `check.sh`, `privacy_scan.py`, `hooks/pre-push` of the orphan branch `tooling/gates` of a fork (edit only the project block of `check.sh`) | new in v30: private gates for a fork of someone else's project (handover chapter 14); `tests/test_fork_gates.py` |
 | `manifests/install-body.sha256` | - (compare) | new in v28: SHA-256 of `templates/install.sh` after the project block (`manifests/make.sh`) |
 | `tests/test_install_template.py` | - | new in v28: 15 tests of the installer, without network |
 | `tests/test_reference_apply_release.py` | - | new in v28: 4 tests of `--resume`/`--abandon` of the reference update script |
@@ -38,6 +39,15 @@ another project. It replaces bundle v13 and with it the handovers v1 to v13 and
 | `templates/selfrestart.py` | `src/<package>/core/selfrestart.py` | new: live update of a running job (handover chapter 13); set `PACKAGE` |
 | `tests/test_selfrestart_template.py` | `tests/` | new: 6 tests of the template; when copied, import the module from the package instead of the template path |
 | `docs/CONTRIBUTING-release-section.md` | into `CONTRIBUTING.md` | release procedure; replace `<tool>` |
+
+New in v30: chapter 14 of the handover, forks of other people's projects
+(reference: the fork of pivot). Upstream's rules win and nothing of the
+conventions enters a pull request; the gates live on an orphan branch of
+the fork, checked out as a worktree, with the templates in
+`templates/fork/` (`check.sh`, `fork_privacy_scan.py` with `--tool` and
+`--own-since`, `pre-push.sh`). The fork's privacy scan reads only the shared
+and the project's lists and only our own changes; its security gate fails
+only on advisories that upstream's lock file does not already have.
 
 New in v29: every project's privacy scan reads one shared deny, allow and
 source list in `~/.config/dev-conventions/privacy/` in addition to its own
