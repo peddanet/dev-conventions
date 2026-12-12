@@ -1,4 +1,4 @@
-"""Tests that keep the parts of the bundle at one version (bundle v28, handover chapter 10).
+"""Tests that keep the parts of the bundle at one version (bundle v28/v29, handover chapter 10).
 
 The repository is the only source of the conventions; the account skill is a copy of
 skill/SKILL.md. These tests fail while the skill, the handover file and the README name different
@@ -27,11 +27,11 @@ def skill_version() -> tuple[str, str]:
 
 
 def test_one_handover_of_the_skill_version() -> None:
-    """Exactly one handover file, named after the version and date of the skill."""
+    """One handover without version in its name (bundle v29) that states the version and date of the skill."""
     version, date = skill_version()
-    handovers = sorted(path.name for path in (ROOT / "docs").glob("dev-conventions-handover_v*.md"))
-    assert handovers == [f"dev-conventions-handover_v{version}_{date}.md"]
-    text = (ROOT / "docs" / handovers[0]).read_text(encoding="utf-8")
+    handovers = sorted(path.name for path in (ROOT / "docs").glob("dev-conventions-handover*"))
+    assert handovers == ["dev-conventions-handover.md", "dev-conventions-handover.pdf"]
+    text = (ROOT / "docs" / "dev-conventions-handover.md").read_text(encoding="utf-8")
     assert f"(version {version})" in text and f'date: "{date}"' in text
     assert f"tag `v{version}`" in SKILL.read_text(encoding="utf-8")
 

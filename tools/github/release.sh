@@ -10,7 +10,7 @@
 #
 # Usage:  tools/release.sh [patch|minor|major] [-m MESSAGE] [--yes] [--merge-only]
 #                          [--release-now=A] [--merge-only=A] [--publish=A]
-#                          [--install=A] [--test-workers=W]
+#                          [--install=A] [--review=R] [--sign=S] [--test-workers=W]
 #         tools/release.sh --resume | --abandon
 #
 # The script looks at the current branch and does what fits it:
@@ -63,6 +63,11 @@
 #   --merge-only       feature branch: merge into develop, no release
 #   --release-now=A, --merge-only=A, --publish=A, --install=A
 #                      answer of that question for this run: yes | no | ask
+#   --review=R         review before the merge (bundle v29): off (default) |
+#                      show (open tools/review.sh) | gate (open it and ask
+#                      "Reviewed and OK?" - always a person, also with --yes)
+#   --sign=S           sign the release tag (bundle v29): auto (default: when
+#                      git config user.signingkey is set) | yes (required) | no
 #   --test-workers=W   test workers of check.sh: free | all | <number> | ask
 #   --resume           continue a run that stopped after the local build at
 #                      the step where it stopped (see "Resume" below)
@@ -88,7 +93,7 @@
 # Answers given in advance (bundle v22, tools/answers.sh): every question
 # except the version part and the release message can be answered before
 # the run - built-in defaults RELEASE_NOW=yes MERGE_ONLY=yes PUBLISH=ask
-# INSTALL=yes TEST_WORKERS=free, then ~/.config/dev-conventions/release.conf
+# INSTALL=yes REVIEW=off SIGN=auto TEST_WORKERS=free, then ~/.config/dev-conventions/release.conf
 # (all projects), then ~/.config/<tool>/release.conf (this project), then
 # the options above. The run says at its start which answers apply and
 # where they come from; an answer given in advance is printed instead of
@@ -109,7 +114,8 @@
 #
 # Runs as a normal user; needs git with access to origin and the GitHub CLI
 # gh, logged in (gh auth login). CHECK_CMD replaces tools/check.sh,
-# INSTALL_CMD replaces ./install.sh; the tests set them.
+# INSTALL_CMD replaces ./install.sh, REVIEW_CMD replaces tools/review.sh;
+# the tests set them.
 #
 # Waiting for GitHub: GitHub registers the checks of a push with a delay.
 # After every push the script asks GitHub every RELEASE_POLL seconds
@@ -180,6 +186,7 @@ INIT="src/$PKG/__init__.py"
 CHANGELOG="CHANGELOG.md"
 CHECK_CMD="${CHECK_CMD:-tools/check.sh}"
 INSTALL_CMD="${INSTALL_CMD:-./install.sh}"
+REVIEW_CMD="${REVIEW_CMD:-tools/review.sh}"
 WAIT="${RELEASE_WAIT:-600}"
 POLL="${RELEASE_POLL:-5}"
 RETRY_PAUSE="${RELEASE_RETRY_PAUSE:-10}"
@@ -294,6 +301,71 @@ poll() {
     done
 }
 
+# review_step BASE BRANCH - review in Beyond Compare before a merge (answer
+# REVIEW, bundle v29): off = nothing, show = open tools/review.sh, gate = open
+# it and ask "Reviewed and OK?" (a person answers, --yes does not). Once per
+# run. Fails only when the gate is answered with no.
+REVIEWED=false
+review_step() {
+    local mode="${ANSWER[REVIEW]}" answer="" begin=$SECONDS
+    [[ "$mode" != off ]] || return 0
+    if $REVIEWED; then note "review: done before in this run"; return 0; fi
+    REVIEWED=true
+    if [[ "$REVIEW_CMD" == tools/review.sh && ! -x tools/review.sh ]]; then
+        [[ "$mode" == show ]] || die "REVIEW=gate, but tools/review.sh is missing - copy it from the dev-conventions bundle"
+        note "REVIEW=show, but tools/review.sh is missing - no review"
+        return 0
+    fi
+    info "Review $1 -> $2 (REVIEW=$mode)"
+    # shellcheck disable=SC2086  # REVIEW_CMD may carry arguments
+    if ! $REVIEW_CMD "$1" "$2"; then
+        [[ "$mode" == show ]] || die "the review of $2 could not be opened - nothing merged"
+        note "the review could not be opened - going on (REVIEW=show)"
+    fi
+    [[ "$mode" == gate ]] || return 0
+    attention "Reviewed and OK?"
+    read -r -p "Reviewed and OK? [y/N] " answer || answer=""
+    record "Answer to: Reviewed and OK?" $((SECONDS - begin))
+    [[ "$answer" =~ ^[jJyY]$ ]]
+}
+
+# sign_decide - whether the release tag is signed (answer SIGN, bundle v29)
+SIGN_TAG=""
+sign_decide() {
+    local key
+    key="$(git config user.signingkey || true)"
+    case "${ANSWER[SIGN]}" in
+        yes) [[ -n "$key" ]] || die "SIGN=yes, but git config user.signingkey is empty - nothing changed"
+             SIGN_TAG=true ;;
+        auto) if [[ -n "$key" ]]; then SIGN_TAG=true; else SIGN_TAG=false; fi ;;
+        *) SIGN_TAG=false ;;
+    esac
+}
+# tag_create TAG SUBJECT - the annotated release tag, signed if decided;
+# fails (with the reason printed) when signing or its check fails
+tag_create() {
+    [[ -n "$SIGN_TAG" ]] || sign_decide
+    if ! $SIGN_TAG; then
+        git tag -a "$1" -m "$2"
+        [[ "${ANSWER[SIGN]}" == no ]] || note "$1 is not signed: git config user.signingkey is empty"
+        return 0
+    fi
+    if ! git tag -s "$1" -m "$2"; then
+        echo "signing $1 failed (key: $(git config user.signingkey))" >&2
+        return 1
+    fi
+    if [[ -n "$(git config gpg.ssh.allowedSignersFile || true)" ]]; then
+        if ! git verify-tag "$1" >/dev/null 2>&1; then
+            echo "$1 is signed, but git verify-tag refuses it" >&2
+            return 1
+        fi
+        pass "$1 is signed and verified" ""
+    else
+        pass "$1 is signed" ""
+        note "git config gpg.ssh.allowedSignersFile is not set - the signature was not checked here"
+    fi
+}
+
 # --- options -----------------------------------------------------------------
 PART="" MESSAGE="" YES=false MERGE_ONLY=false OPTIONS=() RESUME=false ABANDON=false
 while (($#)); do
@@ -304,7 +376,7 @@ while (($#)); do
         --merge-only) MERGE_ONLY=true ;;
         --resume) RESUME=true ;;
         --abandon) ABANDON=true ;;
-        --release-now=*|--merge-only=*|--publish=*|--install=*|--test-workers=*)
+        --release-now=*|--merge-only=*|--publish=*|--install=*|--review=*|--sign=*|--test-workers=*)
             key="${1%%=*}" key="${key#--}" key="${key//-/_}"
             OPTIONS+=("${key^^}=${1#*=}") ;;
         -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
@@ -838,7 +910,9 @@ step_fallback_tag() {
     git merge --quiet --ff-only origin/main
     [[ "$(tree main)" == "$(tree "$RELEASED")" ]] \
         || die "main after the merge differs from the checked commit - check on GitHub before tagging"
-    git rev-parse --quiet --verify "refs/tags/$TAG" >/dev/null || git tag -a "$TAG" -m "$SUBJECT"
+    if ! git rev-parse --quiet --verify "refs/tags/$TAG" >/dev/null; then
+        tag_create "$TAG" "$SUBJECT" || die "$TAG is not created - main is merged on GitHub; tag it by hand, or fix the key and: tools/release.sh --resume"
+    fi
     timed "Push $TAG" git push --quiet origin "$TAG"
     drop_remote "$RB"
     state_save tagcheck
@@ -1030,6 +1104,7 @@ if [[ "$KIND" == hotfix && -n "$PART" && "$PART" != patch ]]; then
 fi
 if $MERGE_ONLY && [[ "$KIND" != feature ]]; then die "--merge-only is for feature branches"; fi
 command -v gh >/dev/null || die "the GitHub CLI gh is required (sudo apt install gh)"
+sign_decide
 gh auth status >/dev/null 2>&1 || die "gh is not logged in - run: gh auth login"
 
 git fetch --quiet --tags origin
@@ -1072,6 +1147,7 @@ and start tools/release.sh again"
     if ! $RELEASE; then
         # shellcheck disable=SC2086  # CHECK_CMD may carry arguments
         timed "Gates $BRANCH" $CHECK_CMD || die "quality gates failed on $BRANCH - develop is unchanged"
+        review_step develop "$BRANCH" || die "not reviewed as OK - develop is unchanged"
         if ! $MERGE_ONLY && ! ask MERGE_ONLY "Merge $BRANCH into develop (push, PR, checks)?"; then
             note "Not pushed; develop is unchanged. Later: tools/release.sh on $BRANCH"
             exit 0
@@ -1163,6 +1239,11 @@ if ! timed "Gates $RB" $CHECK_CMD; then
     undo_local
     die "quality gates failed - nothing was released; main and develop are as before"
 fi
+if ! review_step main "$RB"; then
+    git checkout -- "$INIT" "$CHANGELOG"
+    undo_local
+    die "not reviewed as OK - nothing was released; main and develop are as before"
+fi
 git commit --quiet -am "$TOOL $VERSION"
 
 # main, the tag and develop are built here, as on Forgejo; GitHub then checks
@@ -1171,7 +1252,10 @@ TAG="v$VERSION"
 LOCAL_ONLY=true
 git switch --quiet main
 git merge --quiet --no-ff "$RB" -m "$SUBJECT"
-git tag -a "$TAG" -m "$SUBJECT"
+if ! tag_create "$TAG" "$SUBJECT"; then
+    undo_local
+    die "nothing was published; main and develop are as before (the release commit: $DROP)"
+fi
 RELEASED="$(git rev-parse main)"
 git switch --quiet develop
 DEVELOP_TO="$RELEASED"     # empty: develop stays (conflict); else the commit for develop

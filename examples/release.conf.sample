@@ -1,5 +1,5 @@
 # release.conf - answers given in advance for tools/release.sh and tools/check.sh
-# (dev-conventions bundle v22, read by tools/answers.sh; never executed).
+# (dev-conventions bundle v22, REVIEW and SIGN since v29, read by tools/answers.sh; never executed).
 #
 # Copy to one of (normal user, nothing else to install):
 #   ~/.config/dev-conventions/release.conf   for all projects
@@ -12,4 +12,6 @@ RELEASE_NOW=yes     # feature branch: build the release now?           yes | no 
 MERGE_ONLY=yes      # feature without release: merge into develop?     yes | no | ask (default yes)
 PUBLISH=ask         # push main, develop and the tag?                  yes | no | ask (default ask)
 INSTALL=yes         # install the new release?                         yes | no | ask (default yes)
+REVIEW=off          # Beyond Compare before the merge: off | show | gate   (default off)
+SIGN=auto           # sign the release tag (user.signingkey): auto | yes | no (default auto)
 TEST_WORKERS=free   # test workers of check.sh: free | all | <number> | ask       (default free)

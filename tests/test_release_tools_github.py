@@ -1088,7 +1088,8 @@ def test_answers_given_in_advance(repo: tuple[Path, dict[str, str]]) -> None:
     (conf / "dev-conventions" / "release.conf").unlink()  # built-in defaults
     commit(work, env, "feature/a", "develop", "a.txt")
     done = release(work, env, "-m", "New", stdin="minor\ny\n")
-    assert "answers: RELEASE_NOW=yes  MERGE_ONLY=yes  PUBLISH=ask  INSTALL=yes  TEST_WORKERS=free" in done.stdout
+    assert ("answers: RELEASE_NOW=yes  MERGE_ONLY=yes  PUBLISH=ask  INSTALL=yes  REVIEW=off  SIGN=auto"
+            "  TEST_WORKERS=free") in done.stdout
     assert "Build the release now? [y/N] y  (given: RELEASE_NOW=yes, default)" in done.stdout
     assert "Install v1.2.0 now (./install.sh v1.2.0)? [y/N] y  (given: INSTALL=yes, default)" in done.stdout
     assert (work / "installed").read_text().strip() == "v1.2.0"
@@ -1127,3 +1128,89 @@ def test_waiting_for_answers_is_not_tool_time(repo: tuple[Path, dict[str, str]],
     tool = [line for line in lines if line[:2] == ["Total", "(tool)"]][0]
     total = [line for line in lines if line[0] == "Total" and line[1] != "(tool)"][0]
     assert int(total[1]) - int(tool[2]) == 2
+
+
+def fake_review(tmp_path: Path, env: dict[str, str]) -> Path:
+    """Install a fake tools/review.sh that only notes its arguments (bundle v29).
+
+    Args:
+        tmp_path: Temporary directory.
+        env: Environment, gets REVIEW_CMD.
+
+    Returns:
+        The file that receives one line per call.
+    """
+    calls = tmp_path / "review-calls"
+    fake = tmp_path / "fake-review.sh"
+    fake.write_text(f'#!/bin/sh\necho "$1 $2" >> "{calls}"\n', encoding="utf-8")
+    fake.chmod(0o755)
+    env["REVIEW_CMD"] = str(fake)
+    return calls
+
+
+def signing_key(env: dict[str, str], work: Path) -> None:
+    """Create an SSH key and configure git to sign with it and to check it (bundle v29).
+
+    Args:
+        env: Environment (HOME is the temporary home).
+        work: Clone directory.
+    """
+    home = Path(env["HOME"])
+    key = home / "signing"
+    sh(work, env, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", str(key))
+    signers = home / "allowed_signers"
+    signers.write_text(f't@example.org namespaces="git" {(home / "signing.pub").read_text()}', encoding="utf-8")
+    for name, value in (("gpg.format", "ssh"), ("user.signingkey", str(key)),
+                        ("gpg.ssh.allowedSignersFile", str(signers))):
+        sh(work, env, "git", "config", "--global", name, value)
+
+
+def test_review_gate_then_signed_release(repo: tuple[Path, dict[str, str]], tmp_path: Path) -> None:
+    """REVIEW=gate 'n' publishes nothing; then REVIEW=show and a signed, verified tag (bundle v29).
+
+    Args:
+        repo: Prepared clone (fixture).
+        tmp_path: Temporary directory (fixture).
+    """
+    work, env = repo
+    calls = fake_review(tmp_path, env)
+    commit(work, env, "feature/a", "develop", "a.txt")
+    stopped = release(work, env, "minor", "-m", "New", "--review=gate", stdin="n\n", check=False)
+    assert stopped.returncode == 1 and "not reviewed as OK - nothing was released" in stopped.stderr
+    assert calls.read_text() == "main release/1.2.0\n"
+    assert sh(work, env, "git", "rev-parse", "develop").stdout.strip() == remote(work, env, "refs/heads/develop")
+    assert sh(work, env, "git", "tag", "-l", "v1.2.0").stdout == ""
+    signing_key(env, work)
+    sh(work, env, "git", "switch", "-q", "feature/a")
+    done = release(work, env, "minor", "-m", "New", "--review=show", "--yes")
+    assert calls.read_text().splitlines() == ["main release/1.2.0", "main release/1.2.0"]
+    assert "v1.2.0 is signed and verified" in done.stdout and remote(work, env, "refs/tags/v1.2.0")
+    assert "BEGIN SSH SIGNATURE" in sh(work, env, "git", "cat-file", "tag", "v1.2.0").stdout
+
+
+def test_signed_tag_after_the_fallback_merge(repo: tuple[Path, dict[str, str]]) -> None:
+    """GitHub refuses the direct push: the tag on GitHub's merge commit is signed too (bundle v29).
+
+    Args:
+        repo: Prepared clone (fixture).
+    """
+    work, env = repo
+    signing_key(env, work)
+    env["FAKE_PROTECT"] = "1"
+    commit(work, env, "feature/a", "develop", "a.txt")
+    done = release(work, env, "minor", "-m", "New", "--yes")
+    assert "GitHub refused the direct push" in done.stdout and "v1.2.0 is signed and verified" in done.stdout
+    sh(work, env, "git", "verify-tag", "v1.2.0")
+
+
+def test_sign_yes_needs_a_key(repo: tuple[Path, dict[str, str]]) -> None:
+    """SIGN=yes without user.signingkey stops before anything is built (bundle v29).
+
+    Args:
+        repo: Prepared clone (fixture).
+    """
+    work, env = repo
+    commit(work, env, "feature/a", "develop", "a.txt")
+    stopped = release(work, env, "minor", "-m", "New", "--sign=yes", "--yes", check=False)
+    assert stopped.returncode == 1 and "SIGN=yes, but git config user.signingkey is empty" in stopped.stderr
+    assert sh(work, env, "git", "rev-parse", "develop").stdout.strip() == remote(work, env, "refs/heads/develop")

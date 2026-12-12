@@ -1,4 +1,4 @@
-# check-venv.sh - block for the top of tools/check.sh (dev-conventions handover, chapter 5).
+# check-venv.sh - block for the start of tools/check.sh (dev-conventions handover, chapter 5).
 #
 # Place it after the "cd" to the project root. An active venv is used as it
 # is; otherwise .venv of the project is activated for this script only - the
