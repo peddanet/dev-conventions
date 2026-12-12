@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Refuse a push of a fork that contains private terms (template, bundle v30, handover chapter 14).
+"""Refuse a push of a fork that contains private terms (template, bundle v30/v31, handover chapter 14).
 
 Adapted for forks of other people's projects from ``scripts/privacy_scan.py``
 of the dev-conventions bundle v29 (same search, same rules). Three changes:
@@ -18,6 +18,13 @@ of the dev-conventions bundle v29 (same search, same rules). Three changes:
   Upstream's files, addresses and screenshots are theirs to publish. When
   the repository shares no history with REF (an orphan branch), every
   tracked file is scanned.
+
+Since bundle v31 the same lines - our added lines and our commit messages -
+are also held to the wording rule of chapter 10: two ambiguous English words
+may not stand alone (``toplevel``, start/end, first/last, upper/lower are
+used instead). A hyphen separates words, so a hyphenated form counts as the
+bare word. The words are built from pieces in the code so that this file
+obeys its own rule. Upstream's lines are not ours to change.
 
 The terms are never part of the repository - a list of them would itself
 reveal what it protects. They come from local deny lists, one term per line,
@@ -96,6 +103,7 @@ TEXT_SOURCES = (".svg", ".mmd", ".tape")
 TOOLS = {"pdftotext": "sudo apt install poppler-utils", "tesseract": "sudo apt install tesseract-ocr"}
 OCR_TIMEOUT = 120
 SOURCE_KINDS = ("folders", "list")
+WORDING = re.compile(r"\b(" + "to" + "p|" + "bot" + r"tom)\b", re.IGNORECASE)
 
 
 class SourceError(Exception):
@@ -397,6 +405,17 @@ class PrivacyScan:  # pylint: disable=too-many-instance-attributes  # one object
             for match in self.pattern.finditer(line):
                 self.findings.append((f"{location}:{number}", match.group(1)))
 
+    def _wording(self, location: str, text: str) -> None:
+        """Record every bare ambiguous word of the wording rule (bundle v31).
+
+        Args:
+            location: Where the text comes from.
+            text: Text to search (lines that are not ours are already blank).
+        """
+        for number, line in enumerate(text.splitlines(), 1):
+            for match in WORDING.finditer(line):
+                self.findings.append((f"{location}:{number}", f"wording rule: bare '{match.group(1)}'"))
+
     def _changed_lines(self, base: str) -> dict[str, set[int] | None]:
         """Return the files changed since a commit and the lines added to them.
 
@@ -505,6 +524,8 @@ class PrivacyScan:  # pylint: disable=too-many-instance-attributes  # one object
                 kept = [line if number in lines else "" for number, line in enumerate(text.splitlines(), 1)]
                 text = "\n".join(kept)
             self._search(path, text)
+            if not path.lower().endswith((".pdf",) + IMAGE_SUFFIXES):
+                self._wording(path, text)
         if changed is not None:
             print(f"files: own changes since {base[:7]} only ({len(changed)} file(s))")
 
@@ -528,6 +549,7 @@ class PrivacyScan:  # pylint: disable=too-many-instance-attributes  # one object
         self._scan_files()
         log = self._git("log", "--all", *self.not_upstream, "--format=commit %h%n%B")
         self._search("commit messages", log)
+        self._wording("commit messages", log)
         self.check_identities()
         for location, term in self.findings:
             print(f"{location}: {term}")

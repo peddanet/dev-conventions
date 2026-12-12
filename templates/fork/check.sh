@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # check.sh - private quality gates for a fork of someone else's project
-# (template of the dev-conventions bundle v30, handover chapter 14).
+# (template of the dev-conventions bundle v30/v31, handover chapter 14).
 #
 # Usage:  check.sh [--fast] [--only GATE]
 #
@@ -12,11 +12,15 @@
 # of the fork, checked out as its own worktree (../<repo>-gates), so nothing of
 # it ever enters a pull request to the upstream project. It checks the main
 # worktree of the repository. Copy to check.sh of that branch, tools/output.sh
-# as output.sh and fork_privacy_scan.py as privacy_scan.py next to it,
-# pre-push.sh as hooks/pre-push.
+# as output.sh, fork_privacy_scan.py as privacy_scan.py and own_gates.py next
+# to it, pre-push.sh as hooks/pre-push.
 # Adapt only the project block below; the gate commands shown are those of a
 # Rust project (reference: the pivot fork, handover chapter 14) - for another
 # language put the upstream CI's own commands into run_gate.
+# Upstream without checks of its own (bundle v31): UPSTREAM_CHECKS=no. Then
+# format, lint, types, security and shell run our gates (own_gates.py:
+# pycodestyle, pylint, mypy, bandit, shellcheck) on our own lines only, and
+# tests run the command in TESTS (none: the gate is skipped and says so).
 #
 # Gates, in this order (upstream rules win where the bundle's would contradict):
 #   privacy   privacy_scan.py: files, paths; messages and identities of own commits
@@ -56,13 +60,26 @@ UPSTREAM_REF="${UPSTREAM_REF:-upstream/main}"
 # plus ~/.config/$TOOL/privacy/ (this project), bundle v29
 TOOL="${PRIVACY_TOOL:-pivot}"
 # a file that marks the main worktree of the project
-MARKER="Cargo.toml"
+MARKER="${FORK_MARKER:-Cargo.toml}"
+# yes: upstream has its own checks - run_gate calls them (upstream's rules win)
+# no:  upstream has none - our gates on our own lines only (own_gates.py, bundle v31)
+UPSTREAM_CHECKS="${UPSTREAM_CHECKS:-yes}"
+# test command when UPSTREAM_CHECKS=no, e.g. (python3 -m pytest -q); empty: gate skipped
+TESTS=()
+# version of the toolchain, part of the check-cache key
+TOOLCHAIN=(rustc --version)
+# shown after a passing tests gate; empty: no note
+COVERAGE_NOTE="coverage not measured: the Wayland code runs only under a compositor"
 # --- end of project block -----------------------------------------------------------
 PROJECT="$(git -C "$HERE" worktree list --porcelain | awk '/^worktree /{print $2; exit}')"
 [[ -f "$PROJECT/$MARKER" ]] || { echo "check.sh: no $MARKER in the main worktree $PROJECT" >&2; exit 2; }
 cd "$PROJECT"
 git rev-parse --verify --quiet "$UPSTREAM_REF" >/dev/null \
     || { echo "check.sh: $UPSTREAM_REF unknown - git fetch upstream" >&2; exit 2; }
+[[ "$UPSTREAM_CHECKS" == yes || "$UPSTREAM_CHECKS" == no ]] \
+    || { echo "check.sh: UPSTREAM_CHECKS must be yes or no, not '$UPSTREAM_CHECKS'" >&2; exit 2; }
+# checkers of own_gates.py may live in a venv of the gates branch (.venv/, not committed)
+[[ ! -d "$HERE/.venv/bin" ]] || PATH="$HERE/.venv/bin:$PATH"
 
 GATES=(privacy shell format lint types security tests)
 declare -A ABOUT=(
@@ -74,6 +91,14 @@ declare -A ABOUT=(
     [security]="cargo audit · RustSec"
     [tests]="cargo test --locked"
 )
+if [[ "$UPSTREAM_CHECKS" == no ]]; then
+    ABOUT[shell]="shellcheck · own lines (own_gates.py)"
+    ABOUT[format]="git diff --check + pycodestyle · own lines"
+    ABOUT[lint]="pylint · own lines"
+    ABOUT[types]="mypy · own lines"
+    ABOUT[security]="bandit · own lines"
+    ABOUT[tests]="${TESTS[*]:-no test command}"
+fi
 
 FAST=false
 ONLY=""
@@ -141,7 +166,26 @@ audit() {
     [[ -z "$own" ]] || sed '/^$/d; s/^/INHERITED /' <<<"$own" >>"$NOTES"
     echo "no new advisory ($(sed '/^$/d' <<<"$own" | wc -l) inherited)"
 }
+own() {  # own GATE - our gate on our own lines (bundle v31)
+    python3 "$HERE/own_gates.py" "$1" --repo "$PROJECT" --since "$UPSTREAM_REF"
+}
+# exit code 3 of a gate = skipped, with the reason as its last line
+run_gate_own() {
+    local files=()
+    case "$1" in
+        privacy)  privacy ;;
+        shell)    own shell || return
+                  mapfile -t files < <(git -C "$HERE" ls-files '*.sh' 'hooks/*' | sed "s|^|$HERE/|")
+                  ((${#files[@]} == 0)) || shellcheck -x "${files[@]}" ;;
+        format)   whitespace || return
+                  own format ;;
+        lint|types|security) own "$1" ;;
+        tests)    if ((${#TESTS[@]} == 0)); then echo "the project has no tests"; return 3; fi
+                  "${TESTS[@]}" ;;
+    esac
+}
 run_gate() {
+    [[ "$UPSTREAM_CHECKS" == yes ]] || { run_gate_own "$1"; return; }
     case "$1" in
         privacy)  privacy ;;
         shell)    shell_scripts ;;
@@ -165,8 +209,8 @@ check_key() {
             && GIT_INDEX_FILE="$idx" git write-tree)" || tree=""
     rm -f "$idx"
     [[ -n "$tree" ]] || return 1
-    printf '%s rustc-%s gates-%s\n' "$tree" "$(rustc --version | cut -d' ' -f2)" \
-        "$(git -C "$HERE" rev-parse --short HEAD)"
+    printf '%s %s gates-%s checks-%s\n' "$tree" "$("${TOOLCHAIN[@]}" 2>/dev/null | head -n 1 | tr ' ' '-')" \
+        "$(git -C "$HERE" rev-parse --short HEAD)" "$UPSTREAM_CHECKS"
 }
 gate_passed() {
     [[ -n "$KEY" && -f "$CHECKED_GATES" ]] && grep -qxF "$KEY $1" "$CHECKED_GATES"
@@ -206,10 +250,13 @@ for gate in "${selected[@]}"; do
     begin=$SECONDS code=0
     run_gate "$gate" >"$LOG" 2>&1 || code=$?
     fact="$(grep -v '^[[:space:]]*$' "$LOG" | tail -n 1 | cut -c 1-44)"
-    if ((code == 0)); then
+    if ((code == 3)); then
+        skip "$gate" "${fact:-skipped}"
+        skipped=$((skipped + 1))
+    elif ((code == 0)); then
         pass "${fact:-$gate}" "$((SECONDS - begin)) s"
         passed=$((passed + 1))
-        [[ "$gate" != tests ]] || note "coverage not measured: the Wayland code runs only under a compositor"
+        [[ "$gate" != tests || -z "$COVERAGE_NOTE" ]] || note "$COVERAGE_NOTE"
         if [[ "$gate" == security && -s "$NOTES" ]]; then
             sed -n 's/^INHERITED //p' "$NOTES" | while IFS= read -r line; do note "inherited from upstream: $line"; done
             : >"$NOTES"

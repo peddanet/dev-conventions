@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -135,3 +136,116 @@ def test_hook_ignores_the_git_dir_of_the_push() -> None:
     text = (FORK / "check.sh").read_text(encoding="utf-8")
     assert "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX" in text
     assert "PYTHONDONTWRITEBYTECODE=1" in text
+
+
+WORD = "to" + "p"   # one of the two words of the wording rule, built from pieces (chapter 10)
+
+
+def test_wording_rule_on_own_lines_only(fork: Path, tmp_path: Path) -> None:
+    """A bare ambiguous word fails in our added line, not in upstream's line or a joined word (v31)."""
+    commit_file(fork, "app.txt", f"line one\nupstream mentions {TERM}\nthe {WORD}level window\n")
+    (fork / "old.txt").write_text(f"upstream says {WORD}\n", encoding="utf-8")
+    git(fork, "switch", "-q", "upstream/main")
+    commit_file(fork, "old.txt", f"upstream says {WORD}\n", email=UPSTREAM_MAIL)
+    git(fork, "switch", "-q", "feature/demo")
+    git(fork, "rebase", "-q", "upstream/main")
+    conf = config(tmp_path, dev_conventions="unrelatedterm\n")
+    assert scan(fork, conf, "--own-since", "upstream/main", "--tool", "demo").returncode == 0
+    commit_file(fork, "app.txt", f"line one\nupstream mentions {TERM}\nthe {WORD}level window\nat the {WORD}\n")
+    done = scan(fork, conf, "--own-since", "upstream/main", "--tool", "demo")
+    assert done.returncode == 1
+    assert f"app.txt:4: wording rule: bare '{WORD}'" in done.stdout
+    assert "old.txt" not in done.stdout
+
+
+def test_wording_rule_in_own_commit_message(fork: Path, tmp_path: Path) -> None:
+    """Our commit message is held to the wording rule as well (v31)."""
+    commit_file(fork, "new.txt", "clean\n", message=f"Move the bar to the {WORD}-edge")
+    done = scan(fork, config(tmp_path, dev_conventions="unrelatedterm\n"), "--own-since", "upstream/main",
+                "--tool", "demo")
+    assert done.returncode == 1
+    assert "commit messages" in done.stdout and "wording rule" in done.stdout
+
+
+OWN = FORK / "own_gates.py"
+UPSTREAM_PY = "import os\nimport sys\n\n\ndef old( x ):\n    return x+1\n"
+
+
+def own_gates(repo: Path, gate: str) -> subprocess.CompletedProcess[str]:
+    """Run own_gates.py with the checkers of the Python that runs the tests."""
+    env = {**os.environ, "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}"}
+    return subprocess.run(["python3", str(OWN), gate, "--repo", str(repo), "--since", "upstream/main"],
+                          capture_output=True, text=True, env=env, check=False, timeout=300)
+
+
+@pytest.fixture(name="pyfork")
+def fixture_pyfork(tmp_path: Path) -> Path:
+    """Upstream Python code with findings of every checker, then a fork branch."""
+    repo = tmp_path / "pyfork"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    commit_file(repo, "lib.py", UPSTREAM_PY, email=UPSTREAM_MAIL)
+    git(repo, "branch", "upstream/main")
+    git(repo, "switch", "-q", "-c", "feature/demo")
+    return repo
+
+
+GOOD = '\n\ndef add(value: int) -> int:\n    """Return the value plus one."""\n    return value + 1\n'
+
+
+@pytest.mark.parametrize("gate", ["format", "lint", "types", "security"])
+def test_own_gates_ignore_upstream_lines(pyfork: Path, gate: str) -> None:
+    """Our clean lines pass although upstream's lines of the same file have findings (v31)."""
+    commit_file(pyfork, "lib.py", UPSTREAM_PY + GOOD)
+    done = own_gates(pyfork, gate)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "no finding" in done.stdout.splitlines()[-1]
+
+
+def test_own_gates_find_our_lines(pyfork: Path) -> None:
+    """A long line and a type error we added fail, with the line number of the file (v31)."""
+    long_line = "    return value + " + " + ".join(["1"] * 60) + "\n"
+    commit_file(pyfork, "lib.py", UPSTREAM_PY + GOOD.replace("    return value + 1\n", long_line))
+    done = own_gates(pyfork, "format")
+    assert done.returncode == 1 and "lib.py:11: pycodestyle: E501" in done.stdout
+    commit_file(pyfork, "lib.py", UPSTREAM_PY + GOOD.replace("return value + 1", 'return value + "1"'))
+    done = own_gates(pyfork, "types")
+    assert done.returncode == 1 and "lib.py:11: mypy:" in done.stdout
+
+
+def test_own_gates_check_a_new_file_whole(pyfork: Path) -> None:
+    """A file we created consists of our lines only (v31)."""
+    commit_file(pyfork, "new.py", "import os\n")
+    done = own_gates(pyfork, "lint")
+    assert done.returncode == 1 and "new.py:1: pylint:" in done.stdout
+
+
+def test_own_gates_nothing_of_ours_and_usage(pyfork: Path) -> None:
+    """Without own Python changes the gate says so; a wrong gate name is refused (v31)."""
+    commit_file(pyfork, "notes.txt", "text\n")
+    done = own_gates(pyfork, "lint")
+    assert done.returncode == 0 and "nothing to check" in done.stdout
+    assert own_gates(pyfork, "nonsense").returncode == 2
+
+
+def test_check_sh_without_upstream_checks(pyfork: Path) -> None:
+    """check.sh with UPSTREAM_CHECKS=no: lint on our lines, tests skipped without a command (v31)."""
+    gates = pyfork.parent / "gates"
+    git(pyfork, "worktree", "add", "-q", "--orphan", "-b", "tooling/gates", str(gates))
+    for name, target in (("check.sh", "check.sh"), ("own_gates.py", "own_gates.py")):
+        (gates / target).write_bytes((FORK / name).read_bytes())
+        (gates / target).chmod(0o755)
+    (gates / "output.sh").write_bytes((FORK.parent.parent / "tools" / "output.sh").read_bytes())
+    commit_file(pyfork, "lib.py", UPSTREAM_PY + GOOD)
+    env = {**os.environ, "UPSTREAM_CHECKS": "no", "FORK_MARKER": "lib.py", "NO_COLOR": "1",
+           "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}"}
+    env.pop("CI", None)
+    run = [str(gates / "check.sh"), "--only"]
+    done = subprocess.run([*run, "lint"], capture_output=True, text=True, env=env, check=False, timeout=300)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "pylint · own lines" in done.stdout
+    done = subprocess.run([*run, "tests"], capture_output=True, text=True, env=env, check=False, timeout=300)
+    assert done.returncode == 0 and "SKIP" in done.stdout and "the project has no tests" in done.stdout
+    env["UPSTREAM_CHECKS"] = "maybe"
+    done = subprocess.run([*run, "lint"], capture_output=True, text=True, env=env, check=False, timeout=300)
+    assert done.returncode == 2

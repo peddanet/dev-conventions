@@ -1,8 +1,8 @@
 ---
 title: "Engineering Conventions and Workflow Handover"
-subtitle: "Own command-line tools of peddanet - layout, git-flow release process, update command, live update, working with Claude (version 30)"
+subtitle: "Own command-line tools of peddanet - layout, git-flow release process, update command, live update, working with Claude (version 31)"
 author: "peddanet"
-date: "2026-12-12"
+date: "2026-12-13"
 abstract: |
   This handover is the single valid collection of the conventions decided in
   the first tool project (on a self-hosted Forgejo) in November 2026. It replaces the handover of
@@ -137,6 +137,10 @@ abstract: |
   the privacy scan reads only the shared and the project's lists and only
   our own changes, the security gate fails only on new advisories, and the
   fork of pivot is the worked reference.
+  Version 31 completes chapter 14: the fork's privacy scan also holds our
+  added lines and commit messages to the wording rule, and a fork of a
+  project without checks of its own runs our gates on our own lines only
+  (`templates/fork/own_gates.py`, `UPSTREAM_CHECKS=no`).
   All
   commands run as the normal user unless stated.
 lang: en
@@ -165,6 +169,12 @@ header-includes:
    `dev-conventions-handover_v2_2026-11-21` and
    `directory-layout-rules_v2_2026-11-20`; all are fully contained here. It also replaces the older rule "own tools and their data live
    under `~/scripts` and `~/Projects`".
+4. **Changes v30 to v31:** chapter 14 (the wording rule is checked on our
+   added lines and commit messages by the fork's privacy scan; a project
+   without checks of its own: `UPSTREAM_CHECKS=no` in `check.sh`, our gates
+   on our own lines with `own_gates.py`, tests from `TESTS` or skipped with
+   the reason), Appendix C (item 44), Appendix F (the fork templates and
+   their tests).
 4. **Changes v28 to v29:** chapter 5 (one shared deny, allow and source
    list under `~/.config/dev-conventions/privacy/` that every project's
    privacy scan reads in addition to its own; answers `REVIEW` and `SIGN`),
@@ -2118,11 +2128,13 @@ the fork's `main`: it follows upstream and protection would block that.
 ## Private gates on an orphan branch
 
 Templates: `templates/fork/check.sh`, `templates/fork/fork_privacy_scan.py`
-(copied as `privacy_scan.py`), `templates/fork/pre-push.sh` (copied as
-`hooks/pre-push`), plus `tools/output.sh` byte for byte. Only the
-project block of `check.sh` is edited (`UPSTREAM_REF`, `TOOL`, `MARKER`)
-and, for a language other than Rust, the commands in `run_gate`, which are
-always upstream's own CI commands. Setup, normal user:
+(copied as `privacy_scan.py`), `templates/fork/own_gates.py` (since v31),
+`templates/fork/pre-push.sh` (copied as `hooks/pre-push`), plus
+`tools/output.sh` byte for byte. Only the project block of `check.sh` is
+edited (`UPSTREAM_REF`, `TOOL`, `MARKER`, `UPSTREAM_CHECKS`, `TESTS`,
+`TOOLCHAIN`, `COVERAGE_NOTE`) and, for a language other than Rust, the
+commands in `run_gate`, which are always upstream's own CI commands.
+Setup, normal user:
 
 ~~~bash
 b=~/Projects/dev-conventions && \
@@ -2131,10 +2143,11 @@ cd ~/Projects/<repo> && \
 git worktree add --orphan -b tooling/gates "$g" && \
 cp "$b"/templates/fork/check.sh "$g"/ && \
 cp "$b"/templates/fork/fork_privacy_scan.py "$g"/privacy_scan.py && \
+cp "$b"/templates/fork/own_gates.py "$g"/ && \
 cp "$b"/tools/output.sh "$g"/ && \
 mkdir -p "$g"/hooks && \
 cp "$b"/templates/fork/pre-push.sh "$g"/hooks/pre-push && \
-printf '%s\n' '__pycache__/' '*.pyc' > "$g"/.gitignore && \
+printf '%s\n' '__pycache__/' '*.pyc' '.venv/' > "$g"/.gitignore && \
 git -C "$g" add -A && \
 git -C "$g" commit -m "Private quality gates for this fork" && \
 git config core.hooksPath "$g"/hooks
@@ -2158,7 +2171,45 @@ inherits them from the push, and they override every `git -C <path>`.
 | tests | upstream's test command | branch coverage of 90 % is not measured: most of pivot drives a Wayland compositor and runs only under one; the logic we added (layout, configuration) got unit tests |
 
 The check cache of chapter 5 applies; its key also holds the commit of the
-gates branch, so new gates run once in full.
+gates branch and the value of `UPSTREAM_CHECKS`, so new gates run once in
+full.
+
+## Upstream without checks of its own (v31)
+
+When upstream has no CI, no linter and no tests, there are no rules of
+theirs to follow for code and style. Then our gates of chapter 5 apply, but
+only to our own lines; upstream's code is never reformatted and its findings
+never stop our push. In the project block of `check.sh`:
+`UPSTREAM_CHECKS=no` and, if the project or our change has tests, the test
+command in `TESTS` (for example `TESTS=(python3 -m pytest -q)`).
+
+| Gate | With `UPSTREAM_CHECKS=no` |
+|---|---|
+| privacy | unchanged: own changes, shared and project lists, wording rule |
+| shell | shellcheck of our changed scripts (`own_gates.py shell`), the gates branch in full |
+| format | `git diff --check`, then pycodestyle with line length 120 on our lines |
+| lint | pylint with line length 120 on our lines; `import-error` off, the fork's dependencies need not be installed |
+| types | mypy on our lines (`--ignore-missing-imports`, `--follow-imports=silent`) |
+| security | bandit on our lines |
+| tests | the command in `TESTS`; without one the gate is skipped and says "the project has no tests" |
+
+`own_gates.py <gate>` takes the files we changed since the merge base with
+`UPSTREAM_REF` (untracked new files included), runs the checker on them and
+counts only the findings in the lines we added. A file we created consists
+of added lines only, so it is checked in full; in a file of upstream's,
+their lines are counted in the result line ("2 in upstream's lines not
+counted") but never fail. A missing checker fails the gate (exit 2) with
+the command that installs it. The checkers come from the `PATH` or from a
+venv of the gates branch, which `check.sh` puts first when it exists:
+
+~~~bash
+python3 -m venv ~/Projects/<repo>-gates/.venv && \
+~/Projects/<repo>-gates/.venv/bin/pip install pycodestyle pylint mypy bandit
+~~~
+
+Coverage is not measured: a threshold over upstream's untested code would
+judge their work, not ours. `TOOLCHAIN` names the command whose version
+goes into the cache key (`(python3 --version)` for a Python project).
 
 ## Privacy in a fork
 
@@ -2175,8 +2226,10 @@ gates branch, so new gates run once in full.
 - **Orphan branch:** it has no merge base with upstream; the scan says so and
   reads every file of it.
 - **Wording rule (chapter 10):** our lines use start/end, first/last,
-  upper/lower, head/tail. Upstream's code (pivot's layer anchors) is not
-  ours to change.
+  upper/lower, head/tail. Since v31 the scan checks it: a bare ambiguous
+  word in a line we added or in our commit message is a finding, like a
+  private term. Upstream's code (pivot's layer anchors) is not ours to
+  change and is not checked.
 
 ## Security: new versus inherited advisories
 
@@ -2738,6 +2791,13 @@ exit 1
     * once per user, if tags are to be signed: the git settings of
       chapter 7, the public key as "Signing Key" on GitHub, the same key
       in `ALLOWED_SIGNERS` of the project's `install.sh`.
+44. Bundle v31, every fork of someone else's project (chapter 14):
+    * `check.sh`, `privacy_scan.py` (from `fork_privacy_scan.py`) and the
+      new `own_gates.py` of the gates branch from `templates/fork/`; carry
+      over the project block and set `UPSTREAM_CHECKS` (`yes` when
+      upstream has checks of its own, else `no` with `TESTS` and
+      `TOOLCHAIN`);
+    * `.venv/` in the `.gitignore` of the gates branch.
 
 # Appendix D and E - moved to their project
 
@@ -2780,6 +2840,11 @@ project (chapter 2, rule 13).
 | `tools/review.sh` | `tools/review.sh` (every project) | four-eyes review: two refs as real copies in Beyond Compare, sides named (chapter 8) |
 | `tests/test_review.py` | `tests/` | its 4 tests with a fake `bcompare` |
 | `reference/mediatools-apply-release.sh` | - (reference) | update command of mediatools 1.14.0: newer release, then patch archives (chapter 12); since v24 with archives applied before and `mv --backup=numbered` from filetag; since v25 nothing deleted, applied before also by blob hashes; since v28 `--resume`/`--abandon` after a stopped release |
+| `templates/fork/check.sh` | `check.sh` of the orphan branch `tooling/gates` of a fork (edit only the project block) | private gates of a fork (chapter 14, v30); since v31 `UPSTREAM_CHECKS=no` for a project without checks of its own |
+| `templates/fork/fork_privacy_scan.py` | `privacy_scan.py` of the gates branch | privacy scan of our own changes with the shared and the project's lists (v30); since v31 also the wording rule |
+| `templates/fork/own_gates.py` | `own_gates.py` of the gates branch | since v31: pycodestyle, pylint, mypy, bandit, shellcheck on our own lines only |
+| `templates/fork/pre-push.sh` | `hooks/pre-push` of the gates branch | runs `check.sh` before every push |
+| `tests/test_fork_gates.py` | - | its 17 tests: own lines only, lists, identities, orphan branch, wording rule, own gates, `check.sh` without upstream checks |
 | `templates/selfrestart.py` | `src/<package>/core/selfrestart.py` | class `SelfRestart`: builds the switch command line, probes the installed release, replaces the process (chapter 13); set `PACKAGE` |
 | `tests/test_selfrestart_template.py` | `tests/` | its tests (fake installed release, command line, rejection, failing `execv`) |
 
