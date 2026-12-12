@@ -170,7 +170,7 @@ class PrivacyScan:  # pylint: disable=too-many-instance-attributes  # one object
         """Build the regular expression of one allowed phrase.
 
         Word boundaries are required only where the phrase begins or ends
-        with a letter or digit, so ``top-level`` does not cover ``stop-level``
+        with a letter or digit, so ``work-tree`` does not cover ``network-tree``
         while ``key=`` may be followed by anything.
 
         Args:

@@ -35,7 +35,8 @@ def test_defaults_files_and_xdg(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo-tool"\n')
     home = tmp_path / "home"
     done = answers(tmp_path, "answers_load && answers_line", HOME=str(home), XDG_CONFIG_HOME="")
-    assert done.stdout.strip() == "RELEASE_NOW=yes  MERGE_ONLY=yes  PUBLISH=ask  INSTALL=yes  TEST_WORKERS=free"
+    defaults = "RELEASE_NOW=yes  MERGE_ONLY=yes  PUBLISH=ask  INSTALL=yes  REVIEW=off  SIGN=auto  TEST_WORKERS=free"
+    assert done.stdout.strip() == defaults
     (home / ".config" / "dev-conventions").mkdir(parents=True)
     (home / ".config" / "dev-conventions" / "release.conf").write_text("PUBLISH=yes\nINSTALL = no # spaces\n")
     (home / ".config" / "demo-tool").mkdir()
@@ -53,6 +54,7 @@ def test_wrong_lines_stop(tmp_path: Path) -> None:
     """
     conf = tmp_path / "x.conf"
     for text, expected in (("COLOUR=red\n", "'COLOUR=red'"), ("TEST_WORKERS=lots\n", "'TEST_WORKERS=lots'"),
+                           ("REVIEW=yes\n", "'REVIEW=yes'"), ("SIGN=ask\n", "'SIGN=ask'"),
                            ("PUBLISH\n", "expected KEY=VALUE")):
         conf.write_text(text)
         done = answers(tmp_path, f"answers_read {conf}")
@@ -68,5 +70,6 @@ def test_sample_is_valid_and_complete(tmp_path: Path) -> None:
     sample = ROOT / "examples" / "release.conf.sample"
     done = answers(tmp_path, f"answers_read {sample} && answers_line")
     assert done.returncode == 0, done.stderr
-    for pair in ("RELEASE_NOW=yes", "MERGE_ONLY=yes", "PUBLISH=ask", "INSTALL=yes", "TEST_WORKERS=free"):
+    for pair in ("RELEASE_NOW=yes", "MERGE_ONLY=yes", "PUBLISH=ask", "INSTALL=yes", "REVIEW=off", "SIGN=auto",
+                 "TEST_WORKERS=free"):
         assert f"{pair} (" in done.stdout

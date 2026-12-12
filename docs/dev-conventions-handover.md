@@ -1,6 +1,6 @@
 ---
 title: "Engineering Conventions and Workflow Handover"
-subtitle: "Own command-line tools of peddanet - layout, git-flow release process, update command, live update, working with Claude (version 28)"
+subtitle: "Own command-line tools of peddanet - layout, git-flow release process, update command, live update, working with Claude (version 29)"
 author: "peddanet"
 date: "2026-12-12"
 abstract: |
@@ -124,6 +124,13 @@ abstract: |
   for updates. It takes over the rules on secrets in the keyring and on
   third-party upstream tools that stood only in the account skill, and
   adds a rule that keeps repository, tag, artifact and skill in step.
+  Version 29 lets every project's privacy scan read one shared deny,
+  allow and source list in addition to its own, builds an optional review
+  in Beyond Compare into both release scripts (off by default), signs the
+  release tag with the SSH key that git is told to use, forbids two
+  ambiguous bare words in every repository text, and keeps the handover
+  Markdown and its PDF without version in their names next to each other,
+  checked by a test that the PDF was built from exactly that Markdown.
   All
   commands run as the normal user unless stated.
 lang: en
@@ -136,7 +143,7 @@ linkcolor: blue
 urlcolor: blue
 header-includes:
   - \usepackage[most]{tcolorbox}
-  - \renewenvironment{Shaded}{\begin{tcolorbox}[colback=black!7,boxrule=0pt,arc=0pt,left=4pt,right=4pt,top=3pt,bottom=3pt,unbreakable]}{\end{tcolorbox}}
+  - \renewenvironment{Shaded}{\begin{tcolorbox}[colback=black!7,boxrule=0pt,arc=0pt,size=fbox,boxsep=5.85pt,left=1pt,right=1pt,unbreakable]}{\end{tcolorbox}}
   - \fvset{fontsize=\small}
   - \usepackage{float}
   - \floatplacement{figure}{H}
@@ -152,6 +159,21 @@ header-includes:
    `dev-conventions-handover_v2_2026-11-21` and
    `directory-layout-rules_v2_2026-11-20`; all are fully contained here. It also replaces the older rule "own tools and their data live
    under `~/scripts` and `~/Projects`".
+4. **Changes v28 to v29:** chapter 5 (one shared deny, allow and source
+   list under `~/.config/dev-conventions/privacy/` that every project's
+   privacy scan reads in addition to its own; answers `REVIEW` and `SIGN`),
+   chapter 7 (review in Beyond Compare before the merge, off by default;
+   signed release tags), chapter 8 (review inside `release.sh`), chapter 9
+   (two rows), chapter 10 (wording rule: two ambiguous words never bare;
+   the handover Markdown and PDF without version in their names, both in
+   the repository, the PDF checked against the Markdown; the order tag ->
+   artifact -> skill), chapter 11 (the new answers), Appendix C (item 43),
+   Appendix F (new tests), glossary. From this version on the handover is
+   `docs/dev-conventions-handover.md` and its PDF
+   `docs/dev-conventions-handover.pdf`; the version stands in the document
+   and in the tag. This version replaces
+   `dev-conventions-handover_v28_2026-12-12`; the PDF of v26 left the
+   repository (it stays in the history).
 4. **Changes v27 to v28:** chapter 2 (rule 14: secrets in the keyring;
    rule 15: third-party upstream tools - both stood since December only in
    the account skill), chapter 6 (installation pattern: the bundle file
@@ -602,7 +624,7 @@ release script does the work of a release branch in one step.
   `main`; after every release from `develop`, `main`, `develop` and the tag
   hold bit-identical code.
 * **Feature integration:** the feature branch is rebased onto the current
-  `develop` (its commits are re-applied on top, so the history stays
+  `develop` (its commits are re-applied after its newest commit, so the history stays
   linear and conflicts are solved on the feature branch), then merged with
   `--no-ff`, which always writes a merge commit: the feature remains
   visible as one unit in the history.
@@ -790,6 +812,20 @@ account name, an output folder) are entered once by hand in the bundle's
 deny list. A tool whose lists do not live in `~/.config/<tool>/privacy/`
 yet is brought there at its next release (Appendix C, item 5); until then a
 `list` source covers it. Sample: `examples/privacy/sources.sample.txt`.
+
+**One shared list for all projects (since v29).** Terms and allowed
+phrases that concern every project are kept once, in
+`~/.config/dev-conventions/privacy/` (`denylist.txt`, `allowlist.txt`,
+`sources.txt`), instead of being repeated in each tool's own lists, where
+they drift apart. Every project's privacy scan reads these three files in
+addition to its own `~/.config/<tool>/privacy/` lists: its terms are the
+union of both deny lists and the term sources, its allowed phrases the
+union of both allow lists. A project list never removes a shared term.
+The shared files are private, like every list (`chmod 600`), and never
+enter a repository. The bundle's own scan has always read them; a project
+scan adopts them at its next release (Appendix C, item 43). An allowed
+phrase is never a single ambiguous word on its own (chapter 10, wording
+rule): it would hide the word in every context.
 
 **Tests never touch the real desktop or session.** Tests that start
 programs or talk to the compositor set their own environment
@@ -992,8 +1028,9 @@ such a source is named per user in `install.conf`.
   `gpg.ssh.allowedSignersFile` must accept the tag (git 2.34 or later); an
   unsigned tag or a foreign signer stops with exit code 4, without a way
   around. Without signers the run says that authenticity is not checked.
-  Signing the tags in `tools/release.sh` follows in a later version; the
-  first downloaded `install.sh` brings the key itself (trust on first use).
+  Since v29 `tools/release.sh` signs the tags (answer `SIGN`, chapter 7);
+  the first downloaded `install.sh` brings the key itself (trust on first
+  use).
 * **Python packages:** `PACKAGE_INDEX` first (`pip --index-url`, never
   `--extra-index-url`, which asks PyPI first and opens the way for
   dependency confusion); PyPI only with `ALLOW_PUBLIC_INDEX=yes`, with a
@@ -1062,10 +1099,12 @@ A release then:
    message,
 3. sets `__version__` and the heading `## [X.Y.Z] - <date>`,
 4. runs `tools/check.sh`; on failure it restores the two files, stops and
-   has merged nothing into `main`,
+   has merged nothing into `main`; then the review in Beyond Compare when
+   `REVIEW` is `show` or `gate` (since v29, see below),
 5. commits `<tool> X.Y.Z`, merges into `main` with the message
    `<tool> X.Y.Z: <release message>` and tags `vX.Y.Z` with the same
-   annotation (the tag name itself stays `vX.Y.Z`),
+   annotation (the tag name itself stays `vX.Y.Z`); since v29 the tag is
+   signed when `SIGN` says so (see below),
 6. brings `develop` up to `main` (fast-forward, otherwise a merge commit),
 7. checks with `tools/same-code.sh` that `main`, `develop` and the tag are
    bit-identical; after a hotfix while `develop` collects features only
@@ -1082,8 +1121,52 @@ Before anything else the script refuses uncommitted changes, a `main` or
 |---|---|
 | `patch`, `minor`, `major` | version part; on a feature branch it also answers "Build the release now?" with yes |
 | `-m`, `--message TEXT` | release message; asked for if missing |
-| `-y`, `--yes` | answers every question with yes (release, push, install); requires `-m`; without a part `develop` releases a minor |
+| `-y`, `--yes` | answers every question with yes (release, push, install); requires `-m`; without a part `develop` releases a minor; never the review gate |
+| `--review=R` | review before the merge for this run: `off`, `show` or `gate` (since v29) |
+| `--sign=S` | signing of the release tag for this run: `auto`, `yes` or `no` (since v29) |
 | `-h`, `--help` | prints the header of the script |
+
+**Review before the merge (since v29).** The answer `REVIEW` decides
+whether `release.sh` opens `tools/review.sh` (chapter 8) before it merges:
+
+| `REVIEW` | Effect |
+|---|---|
+| `off` (default) | no review; the gates decide alone |
+| `show` | after the gates, `tools/review.sh <base> <branch>` opens Beyond Compare; the run goes on (a missing `tools/review.sh` is only a note) |
+| `gate` | as `show`, then the question "Reviewed and OK? [y/N]"; `n` stops the run before anything is merged (release: version and changelog restored). A person answers it - `--yes` does not, so an automated run with `gate` waits |
+
+The base is `develop` for a feature branch and `main` for a release; a run
+reviews once (a feature released at once is not shown twice). The default
+`off` keeps releases quick; `gate` is for changes where a second look is
+wanted, set for one run (`--review=gate`) or for a project in
+`~/.config/<tool>/release.conf`.
+
+**Signed release tags (since v29).** The answer `SIGN` decides whether the
+tag is created with `git tag -s` instead of `git tag -a`: `auto` (default)
+signs when `git config user.signingkey` names a key, `yes` requires a key
+and stops before anything is built when none is set, `no` never signs. Git
+signs with SSH when `gpg.format` is `ssh` (git 2.34 or newer). When
+`gpg.ssh.allowedSignersFile` is set, the script checks the new tag at once
+with `git verify-tag`; a refused signature stops before anything is
+pushed. Signing needs the **private** key on the user's machine; the public
+key only checks signatures and may be published. One SSH key can serve
+for logging in to GitHub and for signing; GitHub wants it uploaded twice,
+once with the key type "Signing Key", to show tags as verified (sources
+49, 50). Set up once per user (normal user; writes only `~/.gitconfig` and
+`~/.config/git/allowed_signers`):
+
+~~~bash
+git config --global gpg.format ssh && \
+git config --global user.signingkey ~/.ssh/<key> && \
+mkdir -p ~/.config/git && \
+printf '%s namespaces="git" %s\n' "$(git config user.email)" "$(cat ~/.ssh/<key>.pub)" >> ~/.config/git/allowed_signers && \
+git config --global gpg.ssh.allowedSignersFile ~/.config/git/allowed_signers
+~~~
+
+`<key>` is the private key file (e.g. `id_ed25519`); with the `.pub` file
+instead, the private key must be loaded in the ssh-agent. The installer
+checks the signature when its `ALLOWED_SIGNERS` names the same public key
+(chapter 6).
 
 ## Feature (normal case)
 
@@ -1193,6 +1276,12 @@ Review flow: read the patch, apply it on a new branch, compare it with
 `tools/review.sh` against its base, verify the hashes Claude reported,
 then run `tools/release.sh`.
 
+**Inside `release.sh` (since v29).** Instead of calling `tools/review.sh`
+by hand, the review can be part of every release: `REVIEW=show` opens it
+after the gates, `REVIEW=gate` also asks "Reviewed and OK?" and stops on
+`n` (chapter 7). The same setting applies to every project, Forgejo and
+GitHub; the default is `off`.
+
 # Lessons learnt
 
 | Incident | Cause | Rule |
@@ -1202,6 +1291,8 @@ then run `tools/release.sh`.
 | A command chain could not delete the branch of a discarded patch and stopped after an `mv` had already run | the branch was still checked out after a stopped release; git refuses to delete it | commands start from the state a stopped run may have left; switch away before `git branch -D`; the next chain checks what already happened (chapter 10, v28) |
 | The CI progress never showed 100 % for a job | its last steps fell between two queries, and a finished job was skipped | a finished job that was seen running gets one last line with full bar and duration (chapter 11, v28) |
 | After a release stopped half-way, `<tool> update` accepted the next archive | the update script did not look at `.git/release-state` | a stopped release blocks every archive; `--resume` and `--abandon` (chapter 12, v28) |
+| The handover PDF was delivered several times built from an older Markdown | the PDF was built by hand at a moment of Claude's choosing, once before the last patch | the PDF lies in the repository next to the Markdown and names its SHA-256; a test fails while they differ, so an outdated PDF cannot be pushed (chapter 10, v29) |
+| The bundle's privacy gate stopped on a commit message and two code lines | an ambiguous short English word stood alone; the owner's private term lists reject it, and a bare allow-list entry would hide it everywhere | the wording rule: the two words never stand alone in a repository text, `tests/test_wording.py` checks every file (chapter 10, v29) |
 | `install.sh` ran after a failed release | commands given on separate lines | instructions are one chain joined with `&&` |
 | `git status --short` used as a guard | it exits 0 whether clean or not | a guard must exit non-zero on failure (`test`, `git diff --quiet`, `[[ -z "$(git status --porcelain)" ]]`) |
 | A chain stopped silently at `test` | `test` reports only by exit code | every guard prints why it stopped (pattern in chapter 10.5) |
@@ -1415,6 +1506,15 @@ Then review (chapter 8) and run `tools/release.sh` on the feature branch.
   Before the block Claude says what each command should print and why
   (also why no output is the expected result); blocks carry the language
   tag `bash`.
+* **Wording rule (v29):** the two ambiguous English words for the upper
+  and the lower end ("t-o-p" and "b-o-t-t-o-m") never stand alone in any
+  text of a repository - code, comments, documentation, commit messages,
+  tag annotations. A hyphen separates words, so a hyphenated form counts as
+  the bare word. Precise words take their place: `toplevel` (as in `git
+  rev-parse --show-toplevel`), start and end, first and last, upper and
+  lower, head and tail. The owner's private term lists reject the bare
+  words, and an allowed phrase must never be one of them alone.
+  `tests/test_wording.py` checks every file of the bundle.
 * **Commands start from the state a previous run may have left (v28):**
   the branch that is still checked out, files already moved, steps already
   done. Before `git branch -D <branch>`, always switch away from that
@@ -1462,21 +1562,32 @@ Then review (chapter 8) and run `tools/release.sh` on the feature branch.
   No chat changes the skill directly: a chat that needs a new rule writes
   a copyable block "For the dev-conventions bundle (vN+1)", the user hands
   it to the chat that builds the next version. A bundle version is done
-  only when all five steps are done:
+  only when all four steps are done:
   1. patch archive with every touched file: handover
-     `docs/dev-conventions-handover_vN_<date>.md`, `skill/SKILL.md`, the
-     README section "New in vN", scripts, templates and tests, the
-     manifests (`manifests/make.sh`);
+     `docs/dev-conventions-handover.md` and, built from it as the last
+     step before the commit, `docs/dev-conventions-handover.pdf`
+     (`docs/build-pdf.sh`), `skill/SKILL.md`, the README section "New in
+     vN", scripts, templates and tests, the manifests
+     (`manifests/make.sh`);
   2. the user applies it (`git am`), the bundle gates pass
      (`scripts/check.sh`), annotated tag `vN`, push;
-  3. the handover PDF built from the Markdown file;
-  4. the artifact "dev-conventions bundle vN (<date>)" republished;
-  5. the account skill renewed from `skill/SKILL.md` of the tag, byte for
+  3. the artifact "dev-conventions bundle vN (<date>)" republished from
+     the tag;
+  4. the account skill renewed from `skill/SKILL.md` of the tag, byte for
      byte (Claude proposes it, the user saves it).
 
+  Since v29 the handover Markdown and its PDF carry no version in their
+  names: git and the tag version them, and the version stands in the
+  document. Both are committed together. `docs/build-pdf.sh` writes the
+  SHA-256 of the Markdown into the subject field of the PDF, and
+  `tests/test_handover_pdf.py` fails while the PDF names another
+  Markdown - so the gates refuse a push with an outdated PDF, and no PDF
+  is built outside this step. A copy for download is the PDF of the tag
+  (delivered files keep version and date in their names, e.g.
+  `dev-conventions-handover_v29_<date>.pdf`).
   `tests/test_versions.py` keeps the repository consistent (the version in
-  the skill = the handover file = the README section; the reference
-  SHA-256 values in the skill = the files). At the start of every chat
+  the skill = the version in the handover = the README section; the
+  reference SHA-256 values in the skill = the files). At the start of every chat
   Claude compares the loaded skill with `skill/SKILL.md` of the newest
   tag; a difference is reported with its lines before any work, and what
   stands only in the skill is carried into the next version.
@@ -1651,6 +1762,8 @@ scripts):
 | `MERGE_ONLY` | feature without release: "Merge <branch> into develop (push, PR, checks)?" (Forgejo: "Push develop to origin?") | yes, no, ask | yes |
 | `PUBLISH` | "Publish vX.Y.Z ...?" (Forgejo: "Push main, develop and vX.Y.Z to origin?") | yes, no, ask | ask |
 | `INSTALL` | "Install vX.Y.Z now?" | yes, no, ask | yes |
+| `REVIEW` | review in Beyond Compare before the merge (since v29, chapter 7) | off, show, gate | off |
+| `SIGN` | sign the release tag (since v29, chapter 7) | auto, yes, no | auto |
 | `TEST_WORKERS` | test workers of `check.sh` (chapter 5) | free, all, a number, ask | free |
 
 `PUBLISH` stays `ask` by default: it is the only question before a step
@@ -1659,12 +1772,13 @@ order, the later winning: the built-in defaults; `~/.config/dev-conventions/rele
 (all projects); `~/.config/<tool>/release.conf` (this project, `<tool>` =
 the name in `pyproject.toml`); the options of `release.sh`
 (`--release-now=`, `--merge-only=`, `--publish=`, `--install=`,
-`--test-workers=`). `XDG_CONFIG_HOME` replaces `~/.config` when it is an
+`--review=`, `--sign=`, `--test-workers=`). `XDG_CONFIG_HOME` replaces `~/.config` when it is an
 absolute path. The files hold lines `KEY=VALUE` and `#` comments; they are
 read, never executed, and an unknown key or value stops the run with exit
 code 2, naming file and line. The run prints at its start which answers
 apply and where each comes from, e.g. `answers: RELEASE_NOW=yes
-MERGE_ONLY=yes  PUBLISH=ask  INSTALL=no (option)  TEST_WORKERS=free`;
+MERGE_ONLY=yes  PUBLISH=ask  INSTALL=no (option)  REVIEW=off  SIGN=auto
+TEST_WORKERS=free`;
 an answer given in advance is printed with the question instead of asked
 (`Install v2.2.2 now? [y/N] n  (given: INSTALL=no, option)`). `--yes`
 answers every question with yes, as before. The bundle ships
@@ -2407,6 +2521,19 @@ exit 1
       `reference/mediatools-apply-release.sh`;
     * secrets in the keyring and third-party upstream tools (chapter 2,
       rules 14 and 15), if not done yet.
+43. Bundle v29, every project:
+    * the project's privacy scan also reads
+      `~/.config/dev-conventions/privacy/denylist.txt`, `allowlist.txt`
+      and `sources.txt` (union with its own lists; chapter 5); terms that
+      concern every project move there from the project lists;
+    * `tools/answers.sh`, `tools/release.sh` (both variants) and
+      `tests/test_release_tools.py` byte for byte (answers `REVIEW` and
+      `SIGN`, chapter 7); `tools/bundle.sha256` from the new manifest;
+    * the wording rule (chapter 10): no bare ambiguous word in code,
+      documentation and new commit messages;
+    * once per user, if tags are to be signed: the git settings of
+      chapter 7, the public key as "Signing Key" on GitHub, the same key
+      in `ALLOWED_SIGNERS` of the project's `install.sh`.
 
 # Appendix D and E - moved to their project
 
@@ -2419,7 +2546,7 @@ project (chapter 2, rule 13).
 
 | File in the bundle | Copy to | Purpose |
 |---|---|---|
-| `templates/check-venv.sh` | top of `tools/check.sh`, after `cd` to the project root | activation of the development venv for the check only (chapter 5) |
+| `templates/check-venv.sh` | start of `tools/check.sh`, after `cd` to the project root | activation of the development venv for the check only (chapter 5) |
 | `templates/check-cache.sh` | three blocks into a project's own `tools/check.sh` (places named in the file) | since v23 every gate once per tree (chapter 5); the same code is part of `templates/check.sh` |
 | `tools/github/release.sh` | `tools/release.sh` (GitHub projects) | release script with pull requests and required checks (chapter 11) |
 | `templates/install.sh` | `install.sh` (every project; edit only the project block) | stand-alone installer (chapter 6); since v28 |
@@ -2427,11 +2554,14 @@ project (chapter 2, rule 13).
 | `tests/test_install_template.py` | - | its 15 tests: sources in order, `install.conf`, signed tags, package index, system packages, foreign link, copy and state |
 | `tests/test_reference_apply_release.py` | - | its 4 tests of `--resume`, `--abandon` and the refusal after a stopped release |
 | `tests/test_versions.py` | - | keeps skill, handover and README of the repository at the same version (chapter 10) |
-| `tests/test_release_tools_github.py` | `tests/test_release_tools.py` (GitHub projects) | its 48 tests with a fake `gh` (behaves like gh 2.45) and a bare origin that can refuse direct pushes like a protection rule; since v21 copied unchanged (it finds `tools/release.sh` itself) |
+| `tests/test_handover_pdf.py` | - | since v29: the handover PDF names the SHA-256 of the handover Markdown next to it (chapter 10) |
+| `tests/test_wording.py` | - | since v29: no bare ambiguous word in any file of the bundle (chapter 10) |
+| `docs/build-pdf.sh` | - | builds `docs/dev-conventions-handover.pdf` from `docs/dev-conventions-handover.md` and writes the SHA-256 of the Markdown into the PDF (since v29) |
+| `tests/test_release_tools_github.py` | `tests/test_release_tools.py` (GitHub projects) | its 51 tests with a fake `gh` (behaves like gh 2.45) and a bare origin that can refuse direct pushes like a protection rule; since v21 copied unchanged (it finds `tools/release.sh` itself) |
 | `templates/bundle_tests.py` | `tools/bundle_tests.py`, loaded from `tests/conftest.py` | skips the tests of unchanged bundle files (chapter 5) |
 | `tools/answers.sh` | `tools/answers.sh` (sourced by both `release.sh` variants and `check.sh`) | answers given in advance (chapter 11) |
 | `examples/release.conf.sample` | `~/.config/dev-conventions/release.conf` or `~/.config/<tool>/release.conf` | every key with its default |
-| `tests/test_answers.py` | - | its 3 tests: defaults, files, XDG rule, wrong lines, sample |
+| `tests/test_answers.py` | - | its 3 tests: defaults, files, XDG rule, wrong lines, sample (since v29 with `REVIEW` and `SIGN`) |
 | `manifests/github.sha256`, `manifests/forgejo.sha256` | `tools/bundle.sha256` | the files copied byte for byte, with their SHA-256; `manifests/make.sh` writes them, `tests/test_manifests.py` checks them |
 | `templates/check.sh` | `tools/check.sh` | quality gates in the binding look: stages, PASS/FAIL/SKIP, `--fast`, `--only <gate>`, result block; adapt the gate commands, add the check cache |
 | `tests/test_check_template.py` | - | its 21 tests with fake gate tools (since v23 the check cache per gate) (since v21 the number of test workers, since v22 `TEST_WORKERS` from the answer files and the waiting time of its question), that `templates/ci.yml` has one step per gate and gates each tree once |
@@ -2627,6 +2757,15 @@ web search on that date.
     loadscope`: grouped by module for test functions and by class for test
     methods): <https://pytest-xdist.readthedocs.io/en/stable/distribution.html>
     [fetched 2026-11-30]
+49. GitHub Docs, Adding a new SSH key to your GitHub account (the same key
+    for authentication and signing is uploaded twice, key type "Signing
+    Key"):
+    <https://docs.github.com/en/authentication/connecting-to-github-with-ssh/adding-a-new-ssh-key-to-your-github-account>
+    [fetched 2026-12-12]
+50. GitHub Docs, Telling Git about your signing key (SSH: `gpg.format ssh`,
+    `user.signingkey`, an existing key may be used, git 2.34 or newer):
+    <https://docs.github.com/en/authentication/managing-commit-signature-verification/telling-git-about-your-signing-key>
+    [fetched 2026-12-12]
 
 # Glossary
 
@@ -2640,6 +2779,15 @@ name from the public index instead of the own one; avoided with
 
 **`install.conf`** - per-user file `~/.config/<tool>/install.conf` with the
 sources of the installer; read, never run (chapter 6).
+
+**Signed tag** - an annotated git tag that carries a signature made with a
+private key (`git tag -s`; with `gpg.format ssh` an SSH key); anyone with
+the public key can check it (`git verify-tag`). Since v29 `release.sh`
+signs release tags (answer `SIGN`).
+
+**Review gate** - `REVIEW=gate` of `release.sh` (since v29): Beyond
+Compare opens before the merge and the run continues only after a person
+answers "Reviewed and OK?" with yes.
 
 **Keyring (Secret Service)** - the desktop's encrypted store for secrets
 (GNOME Keyring, KWallet), used through the Python package `keyring`
@@ -2777,7 +2925,7 @@ commit, so the merged branch stays visible as one unit. See source 15.
 **Pull request (PR)** - request on the server to merge one branch into
 another; with branch protection the merge needs green required checks.
 
-**Rebase** - re-applying the commits of a branch on top of another base.
+**Rebase** - re-applying the commits of a branch onto another base.
 See source 14.
 
 **Required check** - CI job that must be green before a pull request may

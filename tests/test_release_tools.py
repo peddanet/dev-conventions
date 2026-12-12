@@ -506,3 +506,120 @@ def test_abandon_undoes_the_local_release(repo: tuple[Path, dict[str, str]]) -> 
         assert sh(work, env, "git", "rev-parse", branch).stdout == sh(
             work, env, "git", "rev-parse", f"origin/{branch}").stdout
     assert sh(work, env, "git", "tag", "--list", "v1.2.0").stdout == ""
+
+
+def fake_review(tmp_path: Path, env: dict[str, str]) -> Path:
+    """Install a fake tools/review.sh that only notes its arguments (bundle v29).
+
+    Args:
+        tmp_path: Temporary directory.
+        env: Environment, gets REVIEW_CMD.
+
+    Returns:
+        The file that receives one line per call.
+    """
+    calls = tmp_path / "review-calls"
+    fake = tmp_path / "fake-review.sh"
+    fake.write_text(f'#!/bin/sh\necho "$1 $2" >> "{calls}"\n')
+    fake.chmod(0o755)
+    env["REVIEW_CMD"] = str(fake)
+    return calls
+
+
+def test_review_show_and_gate(repo: tuple[Path, dict[str, str]], tmp_path: Path) -> None:
+    """REVIEW=show opens the review once; REVIEW=gate stops on 'n' with develop unchanged (bundle v29).
+
+    Args:
+        repo: Prepared clone (fixture).
+        tmp_path: Temporary directory (fixture).
+    """
+    work, env = repo
+    calls = fake_review(tmp_path, env)
+    commit(work, env, "feature/a", "develop", "a.txt")
+    off = release(work, env, "--release-now=no", "--merge-only=no", stdin="")
+    assert not calls.exists() and "Review" not in off.stdout
+    sh(work, env, "git", "reset", "-q", "--hard", "origin/develop")
+    commit(work, env, "feature/b", "develop", "b.txt")
+    stopped = release(work, env, "minor", "-m", "New", "--review=gate", stdin="n\n", check=False)
+    assert stopped.returncode == 1 and "not reviewed as OK - develop is unchanged" in stopped.stderr
+    assert calls.read_text() == "develop feature/b\n"
+    assert sh(work, env, "git", "rev-parse", "develop").stdout == \
+        sh(work, env, "git", "rev-parse", "origin/develop").stdout
+    sh(work, env, "git", "switch", "-q", "feature/b")
+    done = release(work, env, "minor", "-m", "New", "--review=show", "--yes")
+    assert calls.read_text().splitlines() == ["develop feature/b", "develop feature/b"]
+    assert "review: done before in this run" in done.stdout and "v1.2.0" in remote_tags(work, env)
+
+
+def test_review_gate_before_the_release(repo: tuple[Path, dict[str, str]], tmp_path: Path) -> None:
+    """A release from develop with REVIEW=gate: 'n' restores version and changelog (bundle v29).
+
+    Args:
+        repo: Prepared clone (fixture).
+        tmp_path: Temporary directory (fixture).
+    """
+    work, env = repo
+    calls = fake_review(tmp_path, env)
+    commit(work, env, "feature/a", "develop", "a.txt")
+    release(work, env, stdin="n\nn\n")
+    stopped = release(work, env, "minor", "-m", "New", "--review=gate", stdin="n\n", check=False)
+    assert stopped.returncode == 1 and "not reviewed as OK - nothing was released" in stopped.stderr
+    assert calls.read_text() == "main develop\n"
+    assert sh(work, env, "git", "status", "--porcelain").stdout == ""
+    done = release(work, env, "minor", "-m", "New", "--review=gate", "--yes", stdin="y\n")
+    assert calls.read_text() == "main develop\nmain develop\n" and "Review main -> develop" in done.stdout
+    assert "v1.2.0" in remote_tags(work, env)
+
+
+def signing_key(home: Path, env: dict[str, str], work: Path) -> None:
+    """Create an SSH key and configure git to sign with it and to check it (bundle v29).
+
+    Args:
+        home: Temporary home directory.
+        env: Environment.
+        work: Clone directory.
+    """
+    key = home / "signing"
+    sh(work, env, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", str(key))
+    signers = home / "allowed_signers"
+    signers.write_text(f't@example.org namespaces="git" {(home / "signing.pub").read_text()}')
+    for name, value in (("gpg.format", "ssh"), ("user.signingkey", str(key)),
+                        ("gpg.ssh.allowedSignersFile", str(signers))):
+        sh(work, env, "git", "config", "--global", name, value)
+
+
+def test_release_tag_is_signed(repo: tuple[Path, dict[str, str]], home: Path) -> None:
+    """SIGN=auto signs with user.signingkey and verifies; SIGN=no does not sign (bundle v29).
+
+    Args:
+        repo: Prepared clone (fixture).
+        home: Temporary home directory (fixture).
+    """
+    work, env = repo
+    commit(work, env, "feature/a", "develop", "a.txt")
+    done = release(work, env, "minor", "-m", "Unsigned", "--yes")
+    assert "v1.2.0 is not signed: git config user.signingkey is empty" in done.stdout
+    signing_key(home, env, work)
+    commit(work, env, "feature/b", "develop", "b.txt")
+    done = release(work, env, "minor", "-m", "Signed", "--yes")
+    assert "v1.3.0 is signed and verified" in done.stdout
+    assert "BEGIN SSH SIGNATURE" in sh(work, env, "git", "cat-file", "tag", "v1.3.0").stdout
+    sh(work, env, "git", "verify-tag", "v1.3.0")
+    commit(work, env, "feature/c", "develop", "c.txt")
+    done = release(work, env, "minor", "-m", "Not wanted", "--sign=no", "--yes")
+    assert "BEGIN SSH SIGNATURE" not in sh(work, env, "git", "cat-file", "tag", "v1.4.0").stdout
+    assert "is not signed" not in done.stdout
+
+
+def test_sign_yes_needs_a_key(repo: tuple[Path, dict[str, str]]) -> None:
+    """SIGN=yes without user.signingkey stops before anything is merged (bundle v29).
+
+    Args:
+        repo: Prepared clone (fixture).
+    """
+    work, env = repo
+    commit(work, env, "feature/a", "develop", "a.txt")
+    stopped = release(work, env, "minor", "-m", "New", "--sign=yes", "--yes", check=False)
+    assert stopped.returncode == 1 and "SIGN=yes, but git config user.signingkey is empty" in stopped.stderr
+    assert sh(work, env, "git", "rev-parse", "develop").stdout == \
+        sh(work, env, "git", "rev-parse", "origin/develop").stdout

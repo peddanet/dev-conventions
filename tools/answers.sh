@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # answers.sh - answers given in advance for the questions of release.sh and
-# check.sh (dev-conventions bundle v22). Sourced, never run.
+# check.sh (dev-conventions bundle v22, keys REVIEW and SIGN since v29). Sourced, never run.
 #
 # Keys and values:
 #   RELEASE_NOW   yes | no | ask   feature branch: build the release now?
@@ -8,6 +8,15 @@
 #                                  into develop (push)?
 #   PUBLISH       yes | no | ask   push main, develop and the tag?
 #   INSTALL       yes | no | ask   install the new release?
+#   REVIEW        off | show | gate
+#                                  review in Beyond Compare (tools/review.sh)
+#                                  before the merge: off = none, show = open
+#                                  it, gate = open it and ask "Reviewed and
+#                                  OK?" - no stops the run (bundle v29)
+#   SIGN          auto | yes | no  sign the release tag (git tag -s, key of
+#                                  git config user.signingkey): auto = sign
+#                                  when a key is configured, yes = a key is
+#                                  required, no = never (bundle v29)
 #   TEST_WORKERS  free | all | <number> | ask
 #                                  number of test workers of check.sh:
 #                                  free = threads minus the load of the last
@@ -16,7 +25,7 @@
 #
 # Read in this order, the later wins:
 #   1. built-in defaults: RELEASE_NOW=yes MERGE_ONLY=yes PUBLISH=ask
-#      INSTALL=yes TEST_WORKERS=free
+#      INSTALL=yes REVIEW=off SIGN=auto TEST_WORKERS=free
 #   2. $XDG_CONFIG_HOME/dev-conventions/release.conf - all projects
 #   3. $XDG_CONFIG_HOME/<tool>/release.conf - this project (<tool> = name in
 #      pyproject.toml); XDG_CONFIG_HOME unset, empty or relative = ~/.config
@@ -26,15 +35,18 @@
 # executed; an unknown key or value stops the script (exit 2) and names the
 # file and line. Sample: examples/release.conf.sample of the bundle.
 
-declare -A ANSWER=([RELEASE_NOW]=yes [MERGE_ONLY]=yes [PUBLISH]=ask [INSTALL]=yes [TEST_WORKERS]=free)
+declare -A ANSWER=([RELEASE_NOW]=yes [MERGE_ONLY]=yes [PUBLISH]=ask [INSTALL]=yes [REVIEW]=off [SIGN]=auto
+                   [TEST_WORKERS]=free)
 declare -A ANSWER_FROM=([RELEASE_NOW]=default [MERGE_ONLY]=default [PUBLISH]=default
-                        [INSTALL]=default [TEST_WORKERS]=default)
-ANSWER_KEYS=(RELEASE_NOW MERGE_ONLY PUBLISH INSTALL TEST_WORKERS)
+                        [INSTALL]=default [REVIEW]=default [SIGN]=default [TEST_WORKERS]=default)
+ANSWER_KEYS=(RELEASE_NOW MERGE_ONLY PUBLISH INSTALL REVIEW SIGN TEST_WORKERS)
 
 # answer_valid KEY VALUE - succeeds when VALUE is allowed for KEY
 answer_valid() {
     case "$1" in
         RELEASE_NOW|MERGE_ONLY|PUBLISH|INSTALL) [[ "$2" =~ ^(yes|no|ask)$ ]] ;;
+        REVIEW) [[ "$2" =~ ^(off|show|gate)$ ]] ;;
+        SIGN) [[ "$2" =~ ^(auto|yes|no)$ ]] ;;
         TEST_WORKERS) [[ "$2" =~ ^(free|all|ask|[0-9]+)$ ]] ;;
         *) return 1 ;;
     esac
@@ -44,7 +56,7 @@ answer_valid() {
 answer_set() {
     if ! answer_valid "$1" "$2"; then
         echo "answers: $3: '$1=$2' - allowed: RELEASE_NOW, MERGE_ONLY, PUBLISH, INSTALL = yes|no|ask;" \
-             "TEST_WORKERS = free|all|ask|<number>" >&2
+             "REVIEW = off|show|gate; SIGN = auto|yes|no; TEST_WORKERS = free|all|ask|<number>" >&2
         return 2
     fi
     ANSWER[$1]="$2"

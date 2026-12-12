@@ -1,4 +1,4 @@
-# dev-conventions bundle v28 (2026-12-12)
+# dev-conventions bundle v29 (2026-12-12)
 
 Everything of the engineering conventions that can be copied unchanged into
 another project. It replaces bundle v13 and with it the handovers v1 to v13 and
@@ -6,7 +6,7 @@ another project. It replaces bundle v13 and with it the handovers v1 to v13 and
 
 | File | Copy to | Purpose |
 |---|---|---|
-| `docs/dev-conventions-handover_v28_2026-12-12.md` (its PDF is built from it with `docs/build-pdf.sh`) | - (reference) | all rules; attach the `.md` in a new chat with Claude |
+| `docs/dev-conventions-handover.md` and `docs/dev-conventions-handover.pdf` | - (reference) | all rules; read the PDF, attach the `.md` in a new chat with Claude. Since v29 without version in the names (git and the tag version them); `docs/build-pdf.sh` builds the PDF, `tests/test_handover_pdf.py` checks that it was built from exactly this Markdown |
 | `tools/release.sh` | `tools/release.sh` | git-flow integration and release by branch type (Forgejo variant; dialogs in English since v10) |
 | `tools/github/release.sh` | `tools/release.sh` (GitHub projects) | GitHub variant - pull requests, required checks, `--merge-only`; since v9 it polls for the registration of the checks and times every step; dialogs in English since v10 |
 | `templates/install.sh` | `install.sh` (edit only the project block) | new in v28: stand-alone installer - one file, with or without a clone; sources in order (`--from`, clone origin, `install.conf`, project default, last install), commit check, SSH-signed tags, package index, copy of itself and `install.state` for updates |
@@ -14,17 +14,18 @@ another project. It replaces bundle v13 and with it the handovers v1 to v13 and
 | `tests/test_install_template.py` | - | new in v28: 15 tests of the installer, without network |
 | `tests/test_reference_apply_release.py` | - | new in v28: 4 tests of `--resume`/`--abandon` of the reference update script |
 | `tests/test_versions.py` | - | new in v28: skill, handover and README name the same version; the reference SHA-256 values in the skill match |
-| `tests/test_release_tools_github.py` | `tests/test_release_tools.py` | 48 tests of the GitHub variant with a fake `gh` that behaves like gh 2.45 and an origin that can refuse direct pushes; copied unchanged since v21 |
+| `tests/test_wording.py` | - | new in v29: no bare ambiguous word in any file of the bundle (handover chapter 10) |
+| `tests/test_release_tools_github.py` | `tests/test_release_tools.py` | 51 tests of the GitHub variant with a fake `gh` that behaves like gh 2.45 and an origin that can refuse direct pushes; copied unchanged since v21 |
 | `templates/check.sh` | `tools/check.sh` | new in v15: quality gates in the binding look, `--fast`, `--only <gate>`; adapt the gate commands, add the check cache |
 | `tests/test_check_template.py` | - | new in v15: 9 tests of `check.sh` with fake gate tools and of `ci.yml` (since v17: each tree gated once) |
 | `templates/pytest_progress.py` | `tools/pytest_progress.py` (loaded from `tests/conftest.py`) | new in v15: progress bar instead of pytest's dots, five slowest tests; since v21 the running module and pytest-xdist |
 | `templates/bundle_tests.py` | `tools/bundle_tests.py` (loaded from `tests/conftest.py`) | new in v21: skips the tests of unchanged bundle files |
-| `tools/answers.sh` | `tools/answers.sh` | new in v22: answers given in advance, sourced by `release.sh` and `check.sh` |
+| `tools/answers.sh` | `tools/answers.sh` | new in v22: answers given in advance, sourced by `release.sh` and `check.sh`; since v29 the keys `REVIEW` and `SIGN` |
 | `examples/release.conf.sample` | `~/.config/dev-conventions/release.conf` | new in v22: every answer key with its default |
 | `manifests/github.sha256`, `manifests/forgejo.sha256` | `tools/bundle.sha256` | new in v21: files copied byte for byte with their SHA-256; `manifests/make.sh` writes them, `tests/test_manifests.py` checks them |
 | `tests/test_pytest_progress.py` | - | new in v15: 2 tests of the plugin |
 | `templates/ci.yml` | `.github/workflows/ci.yml` | new in v15: GitHub CI, job `gates (<python>)`, one step per gate; since v17 gates on pull requests only, release check on tags; set `PACKAGE` |
-| `templates/check-venv.sh` | top of `tools/check.sh` | new: activates `.venv` for the check only |
+| `templates/check-venv.sh` | start of `tools/check.sh` | new: activates `.venv` for the check only |
 | `templates/check-cache.sh` | into a project's own `tools/check.sh` | since v23: every gate once per tree; three blocks, places named in the file (the same code is in `templates/check.sh`) |
 | `reference/mediatools-apply-release.sh` | - (reference) | new: update command of mediatools 1.14.0 (newer release, then patch archives); since v24 archives applied before and `mv --backup=numbered` (from filetag); since v25 nothing deleted, applied before also by blob hashes; since v28 `--resume`/`--abandon` after a stopped release |
 | `tools/same-code.sh` | `tools/same-code.sh` | bit-identity check (`Bit-identical: YES`/`NO`, English since v10) |
@@ -33,10 +34,22 @@ another project. It replaces bundle v13 and with it the handovers v1 to v13 and
 | `tests/test_output_demo.py` | - | 7 tests of the template and the library |
 | `tools/review.sh` | `tools/review.sh` | new in v10: four-eyes review, two refs as real copies in Beyond Compare with named sides |
 | `tests/test_review.py` | `tests/` | new in v10: 4 tests of `review.sh` with a fake `bcompare` |
-| `tests/test_release_tools.py` | `tests/test_release_tools.py` | 20 tests of the Forgejo variant; self-contained (pytest) |
+| `tests/test_release_tools.py` | `tests/test_release_tools.py` | 24 tests of the Forgejo variant; self-contained (pytest) |
 | `templates/selfrestart.py` | `src/<package>/core/selfrestart.py` | new: live update of a running job (handover chapter 13); set `PACKAGE` |
 | `tests/test_selfrestart_template.py` | `tests/` | new: 6 tests of the template; when copied, import the module from the package instead of the template path |
 | `docs/CONTRIBUTING-release-section.md` | into `CONTRIBUTING.md` | release procedure; replace `<tool>` |
+
+New in v29: every project's privacy scan reads one shared deny, allow and
+source list in `~/.config/dev-conventions/privacy/` in addition to its own
+(handover chapter 5). Both `release.sh` variants can open the review in
+Beyond Compare before the merge - `REVIEW=off` (default), `show` or `gate`,
+where `gate` asks "Reviewed and OK?" - and sign the release tag with the SSH
+key git is told to use (`SIGN=auto`, `yes`, `no`; chapter 7). Two ambiguous
+English words may no longer stand alone in any repository text
+(`tests/test_wording.py`). The handover is `docs/dev-conventions-handover.md`
+with its PDF next to it, both without version in their names; a test checks
+that the PDF was built from exactly this Markdown, so an outdated PDF cannot
+be pushed. The PDF of v26 left the repository.
 
 New in v28: the installer is a bundle file (`templates/install.sh`, handover
 chapter 6): one file, downloaded alone or in a clone, installs a release tag
