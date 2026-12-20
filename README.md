@@ -1,4 +1,4 @@
-# dev-conventions bundle v31 (2026-12-13)
+# dev-conventions bundle v32 (2026-12-20)
 
 Everything of the engineering conventions that can be copied unchanged into
 another project. It replaces bundle v13 and with it the handovers v1 to v13 and
@@ -39,6 +39,16 @@ another project. It replaces bundle v13 and with it the handovers v1 to v13 and
 | `templates/selfrestart.py` | `src/<package>/core/selfrestart.py` | new: live update of a running job (handover chapter 13); set `PACKAGE` |
 | `tests/test_selfrestart_template.py` | `tests/` | new: 6 tests of the template; when copied, import the module from the package instead of the template path |
 | `docs/CONTRIBUTING-release-section.md` | into `CONTRIBUTING.md` | release procedure; replace `<tool>` |
+
+New in v32: chapter 15 of the handover, design and architecture. Published
+interfaces (command line, exit codes, file formats, importable names) are
+defined first and only extended in a compatible way; each module hides one
+design decision, the core does not import input and output, and every
+module can be tested alone; the limits of pylint's design checker are never
+raised; load-bearing decisions get a record in `docs/decisions/`; and an
+existing, tested module is changed only after a discussion, with an agreed
+scope, unchanged existing tests and a review. Texts only - no script,
+template or test changed, `tools/bundle.sha256` of the projects stays.
 
 New in v31: chapter 14 completed. The fork's privacy scan also holds our
 added lines and our commit messages to the wording rule. A fork of a

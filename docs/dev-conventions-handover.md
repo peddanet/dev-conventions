@@ -1,8 +1,8 @@
 ---
 title: "Engineering Conventions and Workflow Handover"
-subtitle: "Own command-line tools of peddanet - layout, git-flow release process, update command, live update, working with Claude (version 31)"
+subtitle: "Own command-line tools of peddanet - layout, git-flow release process, update command, live update, working with Claude (version 32)"
 author: "peddanet"
-date: "2026-12-13"
+date: "2026-12-20"
 abstract: |
   This handover is the single valid collection of the conventions decided in
   the first tool project (on a self-hosted Forgejo) in November 2026. It replaces the handover of
@@ -141,6 +141,13 @@ abstract: |
   added lines and commit messages to the wording rule, and a fork of a
   project without checks of its own runs our gates on our own lines only
   (`templates/fork/own_gates.py`, `UPSTREAM_CHECKS=no`).
+  Version 32 adds chapter 15, design and architecture: published
+  interfaces are defined first and only extended in a compatible way,
+  each module hides one design decision and can be tested alone, the core
+  does not depend on input and output, the limits of pylint's design
+  checker are never raised, load-bearing decisions get a decision record,
+  and an existing, tested module is changed only after a discussion, with
+  an agreed scope, unchanged existing tests and a review.
   All
   commands run as the normal user unless stated.
 lang: en
@@ -169,6 +176,12 @@ header-includes:
    `dev-conventions-handover_v2_2026-11-21` and
    `directory-layout-rules_v2_2026-11-20`; all are fully contained here. It also replaces the older rule "own tools and their data live
    under `~/scripts` and `~/Projects`".
+4. **Changes v31 to v32:** new chapter 15, design and architecture
+   (published interfaces, module boundaries, dependency direction,
+   testability by design, interface first, design metrics, architecture
+   decisions, changes to existing tested modules), chapter 9 (one row),
+   chapter 10 (one rule for Claude), Appendix C (item 45), sources 51 to
+   54, glossary. No script, template or test changed.
 4. **Changes v30 to v31:** chapter 14 (the wording rule is checked on our
    added lines and commit messages by the fork's privacy scan; a project
    without checks of its own: `UPSTREAM_CHECKS=no` in `check.sh`, our gates
@@ -1355,6 +1368,7 @@ GitHub; the default is `off`.
 | Publishing the bundle (v26): its privacy gate passed with a fraction of the terms that one tool's own scan uses | the bundle scan read only the list files; that tool also takes the names of the folders below its library folder as terms | private term sources in `~/.config/dev-conventions/privacy/sources.txt` (`folders`, `list`); a source that cannot be read fails the scan (chapter 5) |
 | The bundle's own tests ran one after another on one of 24 threads and twice per push (check, then the hook) | the bundle's `scripts/check.sh` did not follow chapter 5 - no workers, no check cache, no Python gates | v27: the bundle runs the seven gates with `.venv`, `TEST_WORKERS`, `--dist load` and the check cache (chapter 5) |
 | filetag chat 2026-11-30: five attempts found no video in a media folder that holds tens of thousands of non-empty videos | GNU `find` rounds the file size up to whole units before comparing: `-size -1G` matches only empty files, `-size +1M -size -1G` nothing (source 39) | size limits of `find` in bytes: `-size +1048576c -size -1073741824c` (chapter 10) |
+| The conventions said how a change is released, not how the code is cut; nothing kept a later change from breaking a module that an earlier change had built and tested | design rules were missing | v32: chapter 15 - published interfaces first, one hidden decision per module, and an existing, tested module is changed only after discussion, with a limited scope, unchanged tests and a review |
 
 # Working with Claude across chats
 
@@ -1627,6 +1641,10 @@ Then review (chapter 8) and run `tools/release.sh` on the feature branch.
   contribution rules first; nothing of the conventions enters the pull
   request; the gates live on the orphan branch `tooling/gates`; remotes
   over SSH; texts for upstream are prepared as files, the owner publishes.
+- **Design and architecture** (chapter 15, v32): before changing an
+  existing, tested module follow its last section - discuss first, agree
+  the scope, leave existing tests unchanged, name every touched module in
+  the delivery. New code goes into a new module where possible.
 
 # Forgejo and GitHub
 
@@ -2298,6 +2316,110 @@ gh issue create --repo <owner>/<repo> --title "<title>" --body-file <file>
 | A `.pyc` file was committed to the gates branch | a syntax check with `py_compile` and `git add -A` without `.gitignore` (the lesson of v17 again) | `.gitignore` in every branch Claude creates, `PYTHONDONTWRITEBYTECODE=1`, list the files of a commit before delivering |
 | Claude built the gates after bundle v28 while the repository already had v29 | the account skill still described v28 | step 0 of every chat: fetch the newest tag and compare it with the skill (chapter 10) |
 
+# Design and architecture
+
+New in v32. Chapters 2 to 14 say where files live and how a change travels
+from a branch to a release; this chapter says how the code itself is cut.
+The aim: a change stays local, a module can be tested alone, and what users
+and scripts rely on does not break. Two limits of the aim are part of the
+rule. An architecture is an assumption about which decisions will change;
+when the assumption proves wrong, it is corrected with a decision record
+(15.7), not defended. And only published interfaces are frozen - internal
+ones must stay changeable, or an early wrong abstraction is cemented
+(sources 51, 52).
+
+## Published interfaces
+
+Published is everything a user, a script or another tool relies on:
+
+* command-line options and arguments, exit codes;
+* the formats of config, state and log files, of `patch.info`,
+  `install.conf` and `release.conf`;
+* the names that can be imported from the package's `__init__.py`.
+
+Published interfaces are defined before the implementation and are only
+extended in a compatible way. A breaking change is `major` (chapter 4), and
+a new release reads the state and config files of the old one (the
+precondition of the live update, chapter 13). Everything else is internal
+and may change as long as the tests of the module pass.
+
+## Module boundaries
+
+Each module hides one design decision - a file format, an external
+program, a storage, a protocol (information hiding, source 51). Other
+modules use only its public names; names with a leading underscore are
+private. No module reads or writes the files or data structures of another
+module directly.
+
+## Dependency direction
+
+Core logic does not import the command line, the GUI, the file system
+layout, the network or the keyring. Input and output live in thin outer
+modules that call the core. There are no import cycles.
+
+## Testability by design
+
+Every module can be tested alone. Clock, file system paths, subprocesses,
+network and keyring are passed in or can be replaced (parameter, fixture,
+fake backend as in chapter 2, rule 14); there is no hidden global state.
+The isolation rules of chapter 5 (tests never touch the real desktop,
+bounded waits) follow from this.
+
+## Interface first
+
+A new module starts with its signatures, its docstrings and the tests of
+its contract; the implementation follows. The tests of the contract are
+written against the public names only.
+
+## Design metrics
+
+A rule without a gate of its own: the gate `lint` already demands pylint
+10.00/10, and pylint's design checker counts with these defaults (checked
+with pylint 4.2.0, source 53):
+
+| Limit | pylint option | Default |
+|---|---|---|
+| branches per function | `max-branches` | 12 |
+| statements per function | `max-statements` | 50 |
+| arguments per function | `max-args` | 5 |
+| local variables per function | `max-locals` | 15 |
+| return statements per function | `max-returns` | 6 |
+| attributes per class | `max-attributes` | 7 |
+
+The limits are never raised in `pyproject.toml`. An exception applies to
+one function or class, never to a whole file, and carries its reason in
+the same line (`# pylint: disable=<message>  # <reason>`); an exception
+without a reason that existed before v32 gets one when its file is next
+changed.
+
+## Architecture decisions
+
+Every load-bearing decision gets a short record
+`docs/decisions/NNNN-<subject>.md` with four parts: context, decision,
+consequences, alternatives not chosen (source 54). A record is never
+rewritten; a later decision gets a new record that names the one it
+replaces.
+
+## Changes to existing, tested modules
+
+A later change must not knock down what an earlier, tested change built.
+A module whose tests pass is therefore changed only after these steps, in
+this order - by the owner and by Claude alike:
+
+1. **Discussion before any code:** why the change is needed, which
+   published and internal interfaces it touches, which alternative leaves
+   the module untouched (a new module, an extension, an adapter), what can
+   break. The owner decides.
+2. **Limited scope:** the agreed files and functions are listed; nothing
+   else in the module is touched. No refactoring, renaming or reformatting
+   on the way; further findings are proposals.
+3. **Existing tests stay unchanged and pass.** Changing or removing an
+   existing test is an item of its own with its own reason and needs the
+   owner's agreement; new behaviour gets new tests.
+4. **Review:** the delivery names every touched existing module and the
+   reason; the owner reviews it with `tools/review.sh` before the merge
+   (chapter 8; `REVIEW=gate`, chapter 7, for such a change).
+
 # Appendix A - `tools/release.sh` (generic)
 
 Copy to `tools/release.sh`, `chmod +x`. Requires `tools/same-code.sh`,
@@ -2798,6 +2920,16 @@ exit 1
       upstream has checks of its own, else `no` with `TESTS` and
       `TOOLCHAIN`);
     * `.venv/` in the `.gitignore` of the gates branch.
+45. Bundle v32, design and architecture (chapter 15):
+    * the rules apply to every new module and to every change from now
+      on; existing code is not rebuilt for them;
+    * the first load-bearing decision taken after v32 starts
+      `docs/decisions/` with record `0001`;
+    * no limit of pylint's design checker is raised in `pyproject.toml`;
+      an exception without a reason gets one when its file is next
+      changed;
+    * no file that projects copy byte for byte changed -
+      `tools/bundle.sha256` stays.
 
 # Appendix D and E - moved to their project
 
@@ -3035,8 +3167,53 @@ web search on that date.
     `user.signingkey`, an existing key may be used, git 2.34 or newer):
     <https://docs.github.com/en/authentication/managing-commit-signature-verification/telling-git-about-your-signing-key>
     [fetched 2026-12-12]
+51. D. L. Parnas, On the Criteria To Be Used in Decomposing Systems into
+    Modules, Communications of the ACM 15 (12), December 1972, pages
+    1053-1058, DOI 10.1145/361598.361623 (information hiding: a module
+    hides a design decision that is likely to change); record of the
+    article: <https://experts.mcmaster.ca/scholarly-works/2169027>
+    [search result 2026-12-20]
+52. Martin Fowler, Published Interface (an interface used outside the
+    code base that defines it; public is not published):
+    <https://martinfowler.com/bliki/PublishedInterface.html>
+    [search result 2026-12-20]
+53. Pylint documentation, all options (design checker: `max-args`,
+    `max-attributes`, `max-branches`, `max-locals`, `max-returns`,
+    `max-statements`); the defaults of chapter 15 were read from pylint
+    4.2.0 with `pylint --generate-toml-config`:
+    <https://pylint.readthedocs.io/en/latest/user_guide/configuration/all-options.html>
+    [search result 2026-12-20]
+54. Michael Nygard, Documenting Architecture Decisions, 2011 (short
+    records with context, decision and consequences, kept in the
+    repository):
+    <https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions>
+    [search result 2026-12-20]
 
 # Glossary
+
+**Architecture decision record** - short text file that states one
+load-bearing decision with its context, its consequences and the
+alternatives not chosen; never rewritten, replaced by a later record
+(chapter 15). See source 54.
+
+**Contract (of a module)** - what a module promises to its callers: its
+public names, their arguments, results and errors; the tests of the
+contract use only these (chapter 15).
+
+**Design checker** - the part of pylint that counts branches, statements,
+arguments, local variables, return statements and attributes and reports
+a function or class above its limit (chapter 15). See source 53.
+
+**Import cycle** - module A imports module B and B, directly or through
+other modules, imports A; forbidden (chapter 15).
+
+**Information hiding** - a module keeps one design decision to itself, so
+that changing the decision changes only that module (chapter 15). See
+source 51.
+
+**Published interface** - an interface that users, scripts or other tools
+rely on outside the code that defines it; frozen except for compatible
+extensions (chapter 15). See source 52.
 
 **Allowed signers** - list of public SSH keys with a name each, given to
 `git verify-tag` as `gpg.ssh.allowedSignersFile`; a tag is accepted only
