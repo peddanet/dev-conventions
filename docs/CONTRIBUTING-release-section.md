@@ -89,6 +89,23 @@ installs a newer release if there is one, then asks once whether to apply
 the archive, checks the hashes, applies it with `git am` on its branch and
 runs `tools/release.sh` with the part and message from `patch.info`.
 
+### Documentation
+
+The documentation changes in the same branch as the code;
+`tests/test_docs_current.py` checks it in the gate `tests`. A change with
+lines under `### Added` or `### Changed` also changes a file below `docs/`
+or `README.md` and adds or names a record in `docs/decisions/`. When there
+is nothing to document or to decide, a comment below the entry says why:
+
+~~~text
+<!-- docs: none - <reason> -->
+<!-- decision: 0007 -->
+<!-- decision: none - <reason> -->
+~~~
+
+`tools/build_docs.sh` writes the generated files, renders changed diagrams
+and builds changed PDFs; `tools/build_docs.sh --check` only lists what is
+outdated.
 
 ### Gates before every push
 

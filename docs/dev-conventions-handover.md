@@ -1,8 +1,8 @@
 ---
 title: "Engineering Conventions and Workflow Handover"
-subtitle: "Own command-line tools of peddanet - layout, git-flow release process, update command, live update, working with Claude (version 32)"
+subtitle: "Own command-line tools of peddanet - layout, git-flow release process, update command, live update, working with Claude (version 33)"
 author: "peddanet"
-date: "2026-12-20"
+date: "2026-12-27"
 abstract: |
   This handover is the single valid collection of the conventions decided in
   the first tool project (on a self-hosted Forgejo) in November 2026. It replaces the handover of
@@ -148,6 +148,11 @@ abstract: |
   checker are never raised, load-bearing decisions get a decision record,
   and an existing, tested module is changed only after a discussion, with
   an agreed scope, unchanged existing tests and a review.
+  Version 33 adds chapter 16, documentation in step with the code: a test
+  in the gate `tests` compares names, configuration keys, links, images and
+  PDFs with the code of the same commit, and an announced change must touch
+  the documentation and say whether it holds a decision. Tests isolate the
+  home directory.
   All
   commands run as the normal user unless stated.
 lang: en
@@ -176,6 +181,13 @@ header-includes:
    `dev-conventions-handover_v2_2026-11-21` and
    `directory-layout-rules_v2_2026-11-20`; all are fully contained here. It also replaces the older rule "own tools and their data live
    under `~/scripts` and `~/Projects`".
+4. **Changes v32 to v33:** new chapter 16, documentation in step with the
+   code (`tests/test_docs_current.py`, `tools/build_docs.sh`), chapter 4
+   (two comments in the changelog), chapter 5 (tests isolate `HOME`),
+   chapter 9 (three rows), chapter 10 (`docs` and `decision` in
+   `patch.info`, one rule for Claude), Appendix C (item 46), Appendix F
+   (the new templates), glossary; first decision record of the bundle. No
+   script or test that projects copy byte for byte changed.
 4. **Changes v31 to v32:** new chapter 15, design and architecture
    (published interfaces, module boundaries, dependency direction,
    testability by design, interface first, design metrics, architecture
@@ -753,7 +765,9 @@ refused push uses `git pull --rebase`, never a merging `git pull`.
   under `### Added`, `### Changed` or `### Fixed`, each line starting with
   `- `; the release script turns this into `## [X.Y.Z] - <date>`. Only
   version headings use level 2 (`## [`); the release script recognises
-  sections by `## [`.
+  sections by `## [`. Since v33 a change with lines under `### Added` or
+  `### Changed` also changes the documentation and names its decision, or
+  says in a comment why not (chapter 16).
 
 # Quality gates
 
@@ -865,6 +879,30 @@ child process has a time limit; on timeout the test kills the child and
 fails with what it last printed (session-snap: `Base.wait_child`). An
 unbounded `os.waitpid(pid, 0)` once blocked a whole gate run for minutes
 without a reason.
+
+**Tests isolate the home directory (since v33).** No test reads or writes
+the real home directory, and never a real browser profile: what the test
+finds there differs per machine, is private, and may be in use. `HOME`,
+`XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and
+`XDG_RUNTIME_DIR` point into the temporary folder of the test before the
+program under test is imported or started, for every test and not only for
+those known to need it; profiles are invented files the test wrote. The
+first archive of session-snap 2.4.0 read the owner's real browser profile
+and was stopped only by the owner's own gate, because Claude's sandbox has
+no such profile. The fixture for `tests/conftest.py`:
+
+~~~python
+@pytest.fixture(autouse=True)
+def isolated_home(tmp_path_factory, monkeypatch):
+    """Point HOME and the XDG folders into a temporary folder."""
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    for name in ("CONFIG_HOME", "STATE_HOME", "DATA_HOME", "CACHE_HOME", "RUNTIME_DIR"):
+        monkeypatch.setenv(f"XDG_{name}", str(home / name.lower()))
+~~~
+
+A module that reads these variables when it is imported needs them set
+before the import, in `tests/conftest.py` itself.
 
 The development tools come from the extra `dev`, installed once into the
 development venv `.venv` of the project (`.venv/` is in `.gitignore`):
@@ -1369,6 +1407,9 @@ GitHub; the default is `off`.
 | The bundle's own tests ran one after another on one of 24 threads and twice per push (check, then the hook) | the bundle's `scripts/check.sh` did not follow chapter 5 - no workers, no check cache, no Python gates | v27: the bundle runs the seven gates with `.venv`, `TEST_WORKERS`, `--dist load` and the check cache (chapter 5) |
 | filetag chat 2026-11-30: five attempts found no video in a media folder that holds tens of thousands of non-empty videos | GNU `find` rounds the file size up to whole units before comparing: `-size -1G` matches only empty files, `-size +1M -size -1G` nothing (source 39) | size limits of `find` in bytes: `-size +1048576c -size -1073741824c` (chapter 10) |
 | The conventions said how a change is released, not how the code is cut; nothing kept a later change from breaking a module that an earlier change had built and tested | design rules were missing | v32: chapter 15 - published interfaces first, one hidden decision per module, and an existing, tested module is changed only after discussion, with a limited scope, unchanged tests and a review |
+| session-snap 2.3.2 to 2.4.1 changed behaviour, added the module `browser_state.py` and the key `relaunch` without a change below `docs/`; mediatools brought its manuals up to date in releases of their own and still missed nine places | "documentation changes together with the code" was a rule without a check | v33: a test in the gate `tests` compares documentation and code of the same commit (chapter 16) |
+| session-snap: the decision to keep an own record of Chrome windows stood in no decision record | nothing asked for one | an announced change adds or names a record, or says why there is none (chapter 16) |
+| The first archive of session-snap 2.4.0 read a real browser profile in a test; the owner's gate stopped it | the test did not isolate `HOME`, and the sandbox that built it has no profile | every test runs with `HOME` and the `XDG_*` folders in a temporary folder (chapter 5) |
 
 # Working with Claude across chats
 
@@ -1454,6 +1495,8 @@ One archive per change, named after the branch, never after a version:
 | `blob` | instead of the two tree hashes when Claude knew only some files: one line per file, `blob=<path> <hash before> <hash after>` |
 | `release` | `patch`, `minor`, `major` (decided by Claude, chapter 4) or `none` (merge into `develop` only) |
 | `message` | one-line release message |
+| `docs` | since v33: `changed`, or `none - <reason>` as in the comment of `CHANGELOG.md` (chapter 16) |
+| `decision` | since v33: `<NNNN>` of the record the change adds or follows, or `none - <reason>` (chapter 16) |
 
 With `release=none` the change is only merged into `develop`. The tree of
 `develop` after such a merge is predictable (it is the merged content), so
@@ -1645,6 +1688,10 @@ Then review (chapter 8) and run `tools/release.sh` on the feature branch.
   existing, tested module follow its last section - discuss first, agree
   the scope, leave existing tests unchanged, name every touched module in
   the delivery. New code goes into a new module where possible.
+- **Documentation in step with the code** (chapter 16, v33): before a
+  delivery run `tools/build_docs.sh` and commit what it changed; answer
+  `docs` and `decision` in the changelog and in `patch.info`; a red
+  `test_docs_current` is never answered by weakening the test.
 
 # Forgejo and GitHub
 
@@ -2420,6 +2467,166 @@ this order - by the owner and by Claude alike:
    reason; the owner reviews it with `tools/review.sh` before the merge
    (chapter 8; `REVIEW=gate`, chapter 7, for such a change).
 
+# Documentation in step with the code
+
+New in v33. The documentation of a commit belongs to the code of that
+commit, and a test proves it. The rule "documentation changes together with
+the code" had stood without a check, so it held only as long as somebody
+remembered it: in mediatools the manuals were brought up to date by a
+release of their own, and in session-snap four releases (2.3.2 to 2.4.1)
+changed behaviour, added a module and a configuration key without a change
+below `docs/`.
+
+## The checks
+
+Every project has `tests/test_docs_current.py`. It runs in the gate `tests`
+- locally, in the pre-push hook, in `tools/release.sh` and in CI - and fails
+while one of these does not hold:
+
+| Check | Holds when |
+|----|----------------|
+| `generated` | every file a generator writes from the code (API reference, class diagrams) equals what the generator writes now |
+| `names` | every module, public class, command and option shown by the help is named in the document that is the reference for its kind |
+| `keys` | every key of the configuration sample (which equals the built-in template, chapter 2, rule 10) stands as code in the user guide: `` `key` ``, `key =` or `[section] key` |
+| `images` | every diagram source was rendered to its image in its present form (manifest of source hashes) |
+| `pdf` | every committed PDF was built from the committed Markdown and images (hash of the sources in its subject field, as for this handover since v29) |
+| `titles` | no release number and no date in the title block of a document that follows every release |
+| `links` | every relative link and anchor in `docs/*.md` and `README.md` resolves |
+| `change` | every announced change touches the documentation and says whether it holds a decision (next section) |
+
+The checks compare names, files and hashes. **Whether a sentence still
+describes the behaviour stays a matter of the review**: a README that calls
+the user interface German after it became English passes them all.
+
+A finding is one line that names the file and what to do. It is closed by
+updating the documentation, never by weakening the test or by an exemption.
+A reference that is configured but cannot be checked (document, sample or
+command line missing) is a finding too: a check must not pass because its
+input is missing (chapter 5).
+
+## The rule about a change
+
+The state of a commit cannot show that something was forgotten when no new
+name is involved. The check `change` therefore looks at each change since
+the newest release tag: every merge into the integration branch, and the
+present branch including what is not committed yet. When a change adds lines
+under `### Added` or `### Changed` of `CHANGELOG.md`, it must
+
+1. change at least one file below `docs/` or `README.md`, and
+2. say whether it holds a load-bearing decision (chapter 15): add a record
+   `docs/decisions/NNNN-<subject>.md` or name an existing one.
+
+Exceptions and named records are comments in `CHANGELOG.md`, on a line of
+their own below the entry; `none` needs a reason:
+
+~~~text
+### Changed
+
+- The cache is written in one step.
+<!-- docs: none - internal, nothing a reader sees -->
+<!-- decision: none - follows record 0003 -->
+~~~
+
+`<!-- decision: 0007 -->` names a record that must exist. The comments are
+invisible in the rendered changelog and visible in the review. A line under
+`### Fixed` asks for nothing: a fix restores what the documentation already
+says. When it changes what the documentation says, it belongs under
+`### Changed`. A forgotten answer can be given by a later change that has
+no entry of its own. Changes made before the check was in the repository are
+not looked at.
+
+The patch archive repeats both answers for the reader (`docs`, `decision` in
+`patch.info`, chapter 10); the check does not read them, because
+`patch.info` never enters the repository.
+
+The check needs the history since the last tag: CI checks out with
+`fetch-depth: 0` (as `templates/ci.yml` does), and a shallow clone fails
+instead of passing.
+
+## A test and no eighth gate
+
+`docs/decisions/0001-documentation-check-as-test.md` of the bundle holds
+the decision. In short: the gate `tests` runs everywhere a gate `docs`
+would run, so it blocks the same releases, and `check.sh`, the CI workflow
+(one step per gate) and every text about seven gates stay as they are.
+
+## The files
+
+| File in the project | From the bundle | Content |
+|---------------|-----------------|-----------------|
+| `tools/docs_project.py` | `templates/docs_project.py` | **edited per project**: package, documents, reference per kind of name, command line, generators |
+| `tools/docs_state.py` | `templates/docs_state.py` | the checks and their command line; byte for byte |
+| `tools/docs_names.py`, `tools/docs_links.py`, `tools/docs_change.py` | same names in `templates/` | names and keys, links, the rule about a change; byte for byte |
+| `tools/build_docs.sh` | `templates/build_docs.sh` | brings generated files, images and PDFs up to date; byte for byte |
+| `tests/test_docs_current.py` | `templates/test_docs_current.py` | one test per check; byte for byte |
+| `tools/docs.sha256` | `manifests/docs.sha256` | the byte-identical files; check with `sha256sum -c tools/docs.sha256` |
+
+The manifest is separate from `tools/bundle.sha256`, so a project that has
+not adopted this chapter yet is not told that files are missing, and the
+plugin `bundle_tests` never skips `test_docs_current.py`.
+
+`tools/build_docs.sh` touches only what changed; a second run changes no
+file. `--check` lists what is outdated without changing anything, `--all`
+renders and builds everything again. pandoc, xelatex, mmdc and rsvg-convert
+are needed only there and only when there is something to build, never by
+the test, so CI needs no further package.
+
+What a project decides in `tools/docs_project.py`:
+
+* **References.** Which document must name the modules, classes, commands,
+  options and keys (default: `docs/developer.md` for the first two,
+  `docs/user.md` for the rest). An empty string switches a kind off for a
+  project that has no such document; a tool whose only document is the
+  README names `README.md` for commands and options.
+* **Classes.** `public` by default, because a leading underscore means
+  internal (chapter 15); `all` where the developer documentation describes
+  private classes too (mediatools).
+* **Living and dated documents.** A living document follows every release
+  and is listed in `LIVING`. A dated one (a measurement report, a guide for
+  one release) says in its title which state it describes; only its PDF and
+  its links are checked.
+* **Command line.** An `argparse` parser, or for a shell tool the text of its
+  `--help`, from which the options are read.
+
+A project without generators, diagrams or PDFs leaves those lists empty; the
+checks then have nothing to compare. Forks of other people's projects follow
+upstream's rules (chapter 14) and get none of this.
+
+## What generators and builds must respect
+
+Measured with mediatools 1.32.3 (33 images, 4 PDFs):
+
+1. **Independent of the Python version.** The same generator wrote 330 more
+   lines under Python 3.14 than under 3.12 (`__replace__`,
+   `__annotate_func__`, another position of `__hash__`). Written methods
+   come first in source order, methods without source in a fixed order,
+   members that only newer interpreters add are left out.
+2. **Independent of the release.** A default that equals the package version
+   is written as `__version__`; otherwise the release commit itself breaks
+   the check. For the same reason nothing in a checked file may change
+   through `tools/release.sh`.
+3. **A generator returns its text without writing it** (`generated()` in
+   `tools/docs_project.py`); the check compares, the build script writes.
+4. **Images are compared by their source, not by their bytes.** 7 of 33
+   diagrams rendered again from unchanged sources differed in a few thousand
+   pixels. `sources.sha256` next to the images records what each was
+   rendered from.
+5. **Options of the PDF build belong into the front matter** (fonts,
+   geometry); the few that pandoc takes only on the command line stand in
+   `PANDOC` and are part of the stamp.
+6. **The check imports the package.** When an import fails, the test fails;
+   it never skips itself.
+
+The bundle itself is the special case "one document, no generator" of this
+rule: `docs/build-pdf.sh` builds its handover PDF and the test
+`test_handover_pdf.py` checks it. The title keeps its version, because this
+document is the release. `tests/test_docs_templates.py` tests the templates on an invented
+project and holds the links of the bundle to the same check.
+
+mediatools is also the model for a change by chapter 15: the check went into
+new modules, and the tested generator got only the change that makes its
+output reproducible.
+
 # Appendix A - `tools/release.sh` (generic)
 
 Copy to `tools/release.sh`, `chmod +x`. Requires `tools/same-code.sh`,
@@ -2931,6 +3138,25 @@ exit 1
     * no file that projects copy byte for byte changed -
       `tools/bundle.sha256` stays.
 
+46. Bundle v33, documentation in step with the code (chapter 16):
+    * copy `templates/docs_state.py`, `docs_names.py`, `docs_links.py`,
+      `docs_change.py` and `build_docs.sh` to `tools/`,
+      `templates/test_docs_current.py` to `tests/`, `manifests/docs.sha256`
+      to `tools/docs.sha256` (byte for byte) and `templates/docs_project.py`
+      to `tools/`; fill in the last one;
+    * give every generator a function that returns its output without
+      writing, independent of Python version and release;
+    * move PDF options from command lines into the front matter, remove
+      release number and date from the titles of living documents;
+    * run `tools/build_docs.sh --all` once and commit; close every finding of
+      `tools/docs_state.py` in the documentation, do not exempt it;
+    * CONTRIBUTING names `tools/build_docs.sh` and the two comments of
+      `CHANGELOG.md` (`docs/CONTRIBUTING-release-section.md`);
+    * mediatools: these files replace its own `tools/docs_state.py`,
+      `tools/build_docs.sh` and `tests/test_docs_current.py` of 1.32.3;
+    * tests isolate `HOME` and the `XDG_*` folders (chapter 5);
+    * no file listed in `tools/bundle.sha256` changed, it stays.
+
 # Appendix D and E - moved to their project
 
 Up to v25 these appendices held notes of one tool (the commands of one push
@@ -2977,6 +3203,12 @@ project (chapter 2, rule 13).
 | `templates/fork/own_gates.py` | `own_gates.py` of the gates branch | since v31: pycodestyle, pylint, mypy, bandit, shellcheck on our own lines only |
 | `templates/fork/pre-push.sh` | `hooks/pre-push` of the gates branch | runs `check.sh` before every push |
 | `tests/test_fork_gates.py` | - | its 17 tests: own lines only, lists, identities, orphan branch, wording rule, own gates, `check.sh` without upstream checks |
+| `templates/docs_project.py` | `tools/docs_project.py` (edit it) | since v33: what the documentation checks must know about the project (chapter 16) |
+| `templates/docs_state.py`, `templates/docs_names.py`, `templates/docs_links.py`, `templates/docs_change.py` | `tools/` | since v33: the documentation checks (chapter 16) |
+| `templates/build_docs.sh` | `tools/build_docs.sh` | since v33: generated files, images and PDFs up to date with one command, `--check`, `--all` |
+| `templates/test_docs_current.py` | `tests/test_docs_current.py` | since v33: one test per check, in the gate `tests` |
+| `manifests/docs.sha256` | `tools/docs.sha256` | since v33: SHA-256 of the files of chapter 16 that are copied byte for byte |
+| `tests/test_docs_templates.py` | - | its 28 tests on an invented project with fake pandoc and mmdc; also the links of the bundle |
 | `templates/selfrestart.py` | `src/<package>/core/selfrestart.py` | class `SelfRestart`: builds the switch command line, probes the installed release, replaces the process (chapter 13); set `PACKAGE` |
 | `tests/test_selfrestart_template.py` | `tests/` | its tests (fake installed release, command line, rejection, failing `execv`) |
 
@@ -3210,6 +3442,9 @@ other modules, imports A; forbidden (chapter 15).
 **Information hiding** - a module keeps one design decision to itself, so
 that changing the decision changes only that module (chapter 15). See
 source 51.
+
+**Living document** - a document that follows every release, in contrast to
+a dated one that describes one past state (chapter 16).
 
 **Published interface** - an interface that users, scripts or other tools
 rely on outside the code that defines it; frozen except for compatible

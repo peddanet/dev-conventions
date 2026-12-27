@@ -1,4 +1,4 @@
-# dev-conventions bundle v32 (2026-12-20)
+# dev-conventions bundle v33 (2026-12-27)
 
 Everything of the engineering conventions that can be copied unchanged into
 another project. It replaces bundle v13 and with it the handovers v1 to v13 and
@@ -38,7 +38,26 @@ another project. It replaces bundle v13 and with it the handovers v1 to v13 and
 | `tests/test_release_tools.py` | `tests/test_release_tools.py` | 24 tests of the Forgejo variant; self-contained (pytest) |
 | `templates/selfrestart.py` | `src/<package>/core/selfrestart.py` | new: live update of a running job (handover chapter 13); set `PACKAGE` |
 | `tests/test_selfrestart_template.py` | `tests/` | new: 6 tests of the template; when copied, import the module from the package instead of the template path |
+| `templates/docs_project.py` | `tools/docs_project.py` (edit it) | new in v33: documents, references, command line and generators of the project for the documentation checks (handover chapter 16) |
+| `templates/docs_state.py`, `templates/docs_names.py`, `templates/docs_links.py`, `templates/docs_change.py` | `tools/` | new in v33: the documentation checks |
+| `templates/build_docs.sh` | `tools/build_docs.sh` | new in v33: brings generated files, images and PDFs up to date; `--check`, `--all` |
+| `templates/test_docs_current.py` | `tests/test_docs_current.py` | new in v33: runs every check in the gate `tests` |
+| `manifests/docs.sha256` | `tools/docs.sha256` | new in v33: the byte-identical files of the documentation checks |
+| `tests/test_docs_templates.py` | - | new in v33: 28 tests of the documentation checks and the build script |
 | `docs/CONTRIBUTING-release-section.md` | into `CONTRIBUTING.md` | release procedure; replace `<tool>` |
+
+New in v33: chapter 16 of the handover, documentation in step with the
+code. `tests/test_docs_current.py` runs in the gate `tests` and fails while
+a module, public class, command, option or configuration key is not in its
+reference document, a relative link does not resolve, or a generated file,
+an image or a PDF was not built from the committed sources. A change that
+adds lines under `### Added` or `### Changed` must also change the
+documentation and name its decision record, or say in a comment of the
+changelog why not. `tools/build_docs.sh` brings the built files up to date.
+Tests isolate `HOME` (chapter 5). The reason for a test instead of an
+eighth gate is the first decision record, `docs/decisions/0001-documentation-check-as-test.md`.
+No file that projects copied byte for byte before changed,
+`tools/bundle.sha256` stays.
 
 New in v32: chapter 15 of the handover, design and architecture. Published
 interfaces (command line, exit codes, file formats, importable names) are
