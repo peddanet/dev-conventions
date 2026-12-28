@@ -26,8 +26,13 @@ upstream's lines of the same files are only counted in the last line, which
 is the fact ``check.sh`` shows. When the repository shares no history with
 REF (an orphan branch), every tracked file is ours.
 
+A checker that stopped before it had checked the files (a broken configuration
+file of upstream, a crash) fails the gate and its own output is shown: no
+finding in its output would otherwise look like a clean result (bundle v34).
+
 Exit codes: 0 no finding in our lines, 1 findings in our lines, 2 usage
-error or a missing tool (a gate must never pass because its tool is missing).
+error, a missing tool or a tool that could not check (a gate must never pass
+because its tool did not run).
 
 Runs as a normal user; it only reads the working copy.
 """
@@ -49,11 +54,20 @@ INSTALL = {
     "bandit": "pip install bandit",
     "shellcheck": "sudo apt install shellcheck",
 }
+# exit codes after which the output is a complete report; pylint adds up bits, 1 (fatal)
+# and 32 (usage error) mean that a file was not checked
+COMPLETE = {
+    "pycodestyle": {0, 1},
+    "pylint": set(range(0, 32, 2)),
+    "mypy": {0, 1},
+    "bandit": {0, 1},
+    "shellcheck": {0, 1},
+}
 FINDING = re.compile(r"^(?P<path>[^:\n]+):(?P<line>\d+):(?:\d+:)?\s*(?P<text>.*)$")
 
 
-class MissingTool(Exception):
-    """A checker the gate needs is not installed."""
+class NotChecked(Exception):
+    """A checker is not installed or stopped before it had checked the files."""
 
 
 def git(repo: str, *args: str) -> str:
@@ -115,13 +129,13 @@ def command(gate: str, files: list[str]) -> list[str]:
         Argument list.
 
     Raises:
-        MissingTool: The checker is not installed.
+        NotChecked: The checker is not installed.
     """
     name = {"format": "pycodestyle", "lint": "pylint", "types": "mypy", "security": "bandit",
             "shell": "shellcheck"}[gate]
     tool = shutil.which(name)
     if tool is None:
-        raise MissingTool(f"{name} is missing - {INSTALL[name]}")
+        raise NotChecked(f"{name} is missing - {INSTALL[name]}")
     options = {
         "format": [f"--max-line-length={MAX_LINE}"],
         "lint": [f"--max-line-length={MAX_LINE}", "--disable=import-error", "--score=n",
@@ -132,6 +146,31 @@ def command(gate: str, files: list[str]) -> list[str]:
         "shell": ["-f", "gcc"],
     }[gate]
     return [tool, *options, *files]
+
+
+def check(repo: str, gate: str, files: list[str]) -> tuple[str, list[re.Match[str]]]:
+    """Run the checker of a gate and read its findings.
+
+    Args:
+        repo: Repository root.
+        gate: Name of the gate.
+        files: Files to check, relative to the repository.
+
+    Returns:
+        Name of the checker and its findings, those in upstream's lines included.
+
+    Raises:
+        NotChecked: The checker is not installed or stopped before it had checked the files.
+    """
+    argv = command(gate, files)
+    name = os.path.basename(argv[0])
+    done = subprocess.run(argv, cwd=repo, capture_output=True, text=True,  # nosec B603
+                          errors="replace", check=False)
+    output = (done.stdout + done.stderr).splitlines()
+    findings = [found for found in map(FINDING.match, map(str.strip, output)) if found]
+    if done.returncode not in COMPLETE[name] or (done.returncode and not findings):
+        raise NotChecked("\n".join([*output[-20:], f"{name} could not check (exit {done.returncode})"]))
+    return name, findings
 
 
 def run(repo: str, gate: str, since: str) -> int:
@@ -152,23 +191,18 @@ def run(repo: str, gate: str, since: str) -> int:
         print(f"no own {'shell' if gate == 'shell' else 'Python'} changes - nothing to check")
         return 0
     try:
-        argv = command(gate, sorted(ours))
-    except MissingTool as error:
+        name, findings = check(repo, gate, sorted(ours))
+    except NotChecked as error:
         print(error)
         return 2
-    done = subprocess.run(argv, cwd=repo, capture_output=True, text=True,  # nosec B603
-                          errors="replace", check=False)
     counted, upstream = [], 0
-    for line in (done.stdout + done.stderr).splitlines():
-        found = FINDING.match(line.strip())
-        if found is None:
-            continue
+    for found in findings:
         path = os.path.normpath(found.group("path"))
         if path not in ours:
             continue
         lines = ours[path]
         if lines is None or int(found.group("line")) in lines:
-            counted.append(f"{path}:{found.group('line')}: {argv[0].rsplit('/', 1)[-1]}: {found.group('text')}")
+            counted.append(f"{path}:{found.group('line')}: {name}: {found.group('text')}")
         else:
             upstream += 1
     for line in counted:

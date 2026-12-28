@@ -1,4 +1,4 @@
-# dev-conventions bundle v33 (2026-12-27)
+# dev-conventions bundle v34 (2026-12-28)
 
 Everything of the engineering conventions that can be copied unchanged into
 another project. It replaces bundle v13 and with it the handovers v1 to v13 and
@@ -10,7 +10,7 @@ another project. It replaces bundle v13 and with it the handovers v1 to v13 and
 | `tools/release.sh` | `tools/release.sh` | git-flow integration and release by branch type (Forgejo variant; dialogs in English since v10) |
 | `tools/github/release.sh` | `tools/release.sh` (GitHub projects) | GitHub variant - pull requests, required checks, `--merge-only`; since v9 it polls for the registration of the checks and times every step; dialogs in English since v10 |
 | `templates/install.sh` | `install.sh` (edit only the project block) | new in v28: stand-alone installer - one file, with or without a clone; sources in order (`--from`, clone origin, `install.conf`, project default, last install), commit check, SSH-signed tags, package index, copy of itself and `install.state` for updates |
-| `templates/fork/check.sh`, `templates/fork/fork_privacy_scan.py`, `templates/fork/own_gates.py`, `templates/fork/pre-push.sh` | `check.sh`, `privacy_scan.py`, `own_gates.py`, `hooks/pre-push` of the orphan branch `tooling/gates` of a fork (edit only the project block of `check.sh`) | new in v30: private gates for a fork of someone else's project (handover chapter 14); `own_gates.py` new in v31; `tests/test_fork_gates.py` |
+| `templates/fork/check.sh`, `templates/fork/fork_privacy_scan.py`, `templates/fork/own_gates.py`, `templates/fork/pre-push.sh` | `check.sh`, `privacy_scan.py`, `own_gates.py`, `hooks/pre-push` of the orphan branch `tooling/gates` of a fork (edit only the project block of `check.sh`) | new in v30: private gates for a fork of someone else's project (handover chapter 14); `own_gates.py` new in v31; reading of tool reports new in v34; `tests/test_fork_gates.py` |
 | `manifests/install-body.sha256` | - (compare) | new in v28: SHA-256 of `templates/install.sh` after the project block (`manifests/make.sh`) |
 | `tests/test_install_template.py` | - | new in v28: 15 tests of the installer, without network |
 | `tests/test_reference_apply_release.py` | - | new in v28: 4 tests of `--resume`/`--abandon` of the reference update script |
@@ -45,6 +45,17 @@ another project. It replaces bundle v13 and with it the handovers v1 to v13 and
 | `manifests/docs.sha256` | `tools/docs.sha256` | new in v33: the byte-identical files of the documentation checks |
 | `tests/test_docs_templates.py` | - | new in v33: 28 tests of the documentation checks and the build script |
 | `docs/CONTRIBUTING-release-section.md` | into `CONTRIBUTING.md` | release procedure; replace `<tool>` |
+
+New in v34: gates that read a tool's report. `cargo audit` wrote log
+warnings about an unreadable CA certificate into its JSON report, and the
+security gate of a fork stopped with a JSON error. The rule in chapter 5 is
+independent of the language: log lines around a report do no harm, a report
+that cannot be read fails the gate, and the gate shows what the tool
+printed. `templates/fork/check.sh` got `json_report` for it;
+`templates/fork/own_gates.py` (Python and shell) no longer passes when a
+checker stopped before it had checked anything. Chapter 14 says how to
+install an own CA certificate readable for everyone. Forks copy both files
+again; `tools/bundle.sha256` of the projects stays.
 
 New in v33: chapter 16 of the handover, documentation in step with the
 code. `tests/test_docs_current.py` runs in the gate `tests` and fails while

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # check.sh - private quality gates for a fork of someone else's project
-# (template of the dev-conventions bundle v30/v31, handover chapter 14).
+# (template of the dev-conventions bundle v30/v31/v34, handover chapter 14).
 #
 # Usage:  check.sh [--fast] [--only GATE]
 #
@@ -140,12 +140,55 @@ whitespace() {
     base="$(git merge-base "$UPSTREAM_REF" HEAD)" || return
     git diff --check "$base" -- . && echo "own changes since $(git rev-parse --short "$base"): no whitespace error"
 }
+# json_report KEY COMMAND... - run a tool and print the one JSON document with the
+# toplevel key KEY from its standard output, whatever log lines stand around it.
+# For every tool with a JSON report, in any language (bundle v34, handover chapter 14).
+# The exit code of the tool is ignored (such tools exit 1 when they find something);
+# without a readable report this function fails and shows what the tool printed.
+json_report() {
+    local key=$1 dir code=0
+    shift
+    dir="$(mktemp -d)" || return
+    "$@" >"$dir/out" 2>"$dir/err" || true
+    python3 - "$key" "$dir/out" "$dir/err" "$*" <<'PYTHON' || code=$?
+import json
+import sys
+
+key, out, err, command = sys.argv[1:]
+texts = [open(path, encoding="utf-8", errors="replace").read() for path in (out, err)]
+start = 0
+for line in texts[0].splitlines(keepends=True):
+    if line.lstrip().startswith("{"):
+        try:
+            report, _ = json.JSONDecoder().raw_decode(texts[0][start:].lstrip())
+        except ValueError:
+            report = {}
+        if key in report:
+            print(json.dumps(report))
+            sys.exit(0)
+    start += len(line)
+for name, text in zip(("standard output", "standard error"), texts):
+    print(f"--- {name}, first lines:" if text.strip() else f"--- {name}: empty", file=sys.stderr)
+    for line in text.splitlines()[:8]:
+        print(line[:300], file=sys.stderr)
+print(f"no readable JSON report with '{key}' from: {command}", file=sys.stderr)
+sys.exit(1)
+PYTHON
+    rm -rf "$dir"
+    return "$code"
+}
 # advisory_ids LOCKFILE - IDs of the RustSec vulnerabilities of a Cargo.lock, one per line
+# cargo audit writes log warnings to standard output, into its JSON report (seen with
+# 0.23.0); json_report skips them. A typical cause is a CA certificate in the system
+# store that only root can read. Certificates are public: install your own CA readable
+# for everyone (sudo: the folder belongs to root):
+#   sudo install -m 0644 <ca>.crt /usr/local/share/ca-certificates/ && sudo update-ca-certificates
+# or, after checking that the file holds no private key, sudo chmod 0644 <file>.
+# Raw output: cargo audit --json --file Cargo.lock 2>/dev/null | head -c 600
 advisory_ids() {
-    # cargo audit exits 1 when it finds something; the JSON is read either way, and
-    # python3 fails if there is no valid report at all
-    { cargo audit --json --file "$1" 2>/dev/null || true; } \
-        | python3 -c 'import json, sys; [print(v["advisory"]["id"], v["package"]["name"], v["package"]["version"]) for v in json.load(sys.stdin)["vulnerabilities"]["list"]]'
+    local report
+    report="$(json_report vulnerabilities cargo audit --json --file "$1")" || return
+    python3 -c 'import json, sys; [print(v["advisory"]["id"], v["package"]["name"], v["package"]["version"]) for v in json.load(sys.stdin)["vulnerabilities"]["list"]]' <<<"$report"
 }
 # Vulnerabilities that upstream's Cargo.lock already has are reported, not failed:
 # fixing them is a change of its own (a separate pull request). New ones fail.

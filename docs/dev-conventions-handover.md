@@ -1,8 +1,8 @@
 ---
 title: "Engineering Conventions and Workflow Handover"
-subtitle: "Own command-line tools of peddanet - layout, git-flow release process, update command, live update, working with Claude (version 33)"
+subtitle: "Own command-line tools of peddanet - layout, git-flow release process, update command, live update, working with Claude (version 34)"
 author: "peddanet"
-date: "2026-12-27"
+date: "2026-12-28"
 abstract: |
   This handover is the single valid collection of the conventions decided in
   the first tool project (on a self-hosted Forgejo) in November 2026. It replaces the handover of
@@ -153,6 +153,9 @@ abstract: |
   PDFs with the code of the same commit, and an announced change must touch
   the documentation and say whether it holds a decision. Tests isolate the
   home directory.
+  Version 34 adds the rule for gates that read a tool's report (log lines
+  around it do no harm, an unreadable report fails and is shown), applied
+  in the fork gates, and a note on CA certificates.
   All
   commands run as the normal user unless stated.
 lang: en
@@ -181,6 +184,12 @@ header-includes:
    `dev-conventions-handover_v2_2026-11-21` and
    `directory-layout-rules_v2_2026-11-20`; all are fully contained here. It also replaces the older rule "own tools and their data live
    under `~/scripts` and `~/Projects`".
+4. **Changes v33 to v34:** chapter 5 (a gate that reads a tool's report),
+   chapter 9 (two rows), chapter 14 (reading the report of a tool, CA
+   certificates, a checker that stopped), Appendix C (item 47), Appendix F
+   (27 tests of the fork templates), source 55. Changed files:
+   `templates/fork/check.sh`, `templates/fork/own_gates.py` and their
+   tests; no file that projects copy byte for byte changed.
 4. **Changes v32 to v33:** new chapter 16, documentation in step with the
    code (`tests/test_docs_current.py`, `tools/build_docs.sh`), chapter 4
    (two comments in the changelog), chapter 5 (tests isolate `HOME`),
@@ -823,6 +832,21 @@ design. Claude's sandbox has no deny list either; there the gate must fail
 until a placeholder list is created, so a green sandbox run never claims a
 privacy check that did not happen.
 
+**A gate that reads a tool's report (since v34).** Some gates do not only
+take the exit code of a tool but read its output (JSON, or lines
+`path:line: message`). For every such gate, in every language:
+
+- log lines before or after the report do no harm: the gate looks for the
+  report, it does not expect the output to hold nothing else;
+- without a complete report the gate fails, it never counts "nothing
+  found"; the exit codes that mean "checked" are listed per tool;
+- on failure it shows the first lines of what the tool printed, on standard
+  output and standard error, instead of an error of the reading program.
+
+The gates of the table above use the exit code alone and need none of this.
+The two places in the bundle that read a report are the fork gates:
+`json_report` in `templates/fork/check.sh` and `own_gates.py` (chapter 14).
+
 **The privacy scan also checks the identities.** Author and committer of
 every commit and tagger of every tag are searched for the terms, and every
 e-mail address must be a no-reply address (`*@users.noreply.github.com`,
@@ -1409,6 +1433,8 @@ GitHub; the default is `off`.
 | The conventions said how a change is released, not how the code is cut; nothing kept a later change from breaking a module that an earlier change had built and tested | design rules were missing | v32: chapter 15 - published interfaces first, one hidden decision per module, and an existing, tested module is changed only after discussion, with a limited scope, unchanged tests and a review |
 | session-snap 2.3.2 to 2.4.1 changed behaviour, added the module `browser_state.py` and the key `relaunch` without a change below `docs/`; mediatools brought its manuals up to date in releases of their own and still missed nine places | "documentation changes together with the code" was a rule without a check | v33: a test in the gate `tests` compares documentation and code of the same commit (chapter 16) |
 | session-snap: the decision to keep an own record of Chrome windows stood in no decision record | nothing asked for one | an announced change adds or names a record, or says why there is none (chapter 16) |
+| The fork's security gate failed with a JSON error | `cargo audit` wrote TLS warnings about an unreadable CA certificate into its JSON report | chapter 14, note on CA certificates; v34: `json_report` skips log lines and shows the raw output when there is no report (chapter 5) |
+| Found while fixing it: `own_gates.py` passed with "no finding" although mypy or pycodestyle had stopped at a broken configuration file | only lines that look like a finding were read, the exit code was ignored | v34: a checker that could not check fails the gate and its output is shown (chapter 5) |
 | The first archive of session-snap 2.4.0 read a real browser profile in a test; the owner's gate stopped it | the test did not isolate `HOME`, and the sandbox that built it has no profile | every test runs with `HOME` and the `XDG_*` folders in a temporary folder (chapter 5) |
 
 # Working with Claude across chats
@@ -2264,7 +2290,10 @@ counts only the findings in the lines we added. A file we created consists
 of added lines only, so it is checked in full; in a file of upstream's,
 their lines are counted in the result line ("2 in upstream's lines not
 counted") but never fail. A missing checker fails the gate (exit 2) with
-the command that installs it. The checkers come from the `PATH` or from a
+the command that installs it, and so does a checker that stopped before it
+had checked the files, for example at a configuration file of upstream that
+names a missing plugin (since v34; until v33 this passed as "no finding"):
+the gate shows the checker's own output. The checkers come from the `PATH` or from a
 venv of the gates branch, which `check.sh` puts first when it exists:
 
 ~~~bash
@@ -2304,11 +2333,55 @@ for something the fork did not cause. The gate reads the advisory IDs of
 our `Cargo.lock` and of `upstream/main:Cargo.lock`: a new one fails, an
 inherited one is printed as a yellow `!` note. `cargo audit` exits 1 when
 it finds something, so its JSON is read with the exit code ignored, and a
-missing or broken report still fails through the JSON parser. An inherited
+missing or broken report still fails (`json_report`, below). An inherited
 advisory with a fix becomes its own small pull request (pivot: serde_json
 1.0.154 to 1.0.157, three advisories, only `Cargo.lock` changed).
 `cargo install cargo-audit --locked` compiles once, about two minutes;
 say so before a chain installs it.
+
+**Reading the report (since v34).** `json_report KEY COMMAND...` in
+`check.sh` runs a command and prints the one JSON document that has the
+toplevel key `KEY`, whatever log lines stand around it. Without one it fails
+and shows the first lines of standard output and standard error. It knows
+nothing about Rust: for another language only the command, the key and the
+line that takes the IDs out of the report change.
+
+| Language | Report | State in the bundle |
+|---|---|---|
+| Rust | `cargo audit --json`, key `vulnerabilities` | `advisory_ids` in `check.sh` |
+| Python | output of pycodestyle, pylint, mypy, bandit | `own_gates.py`; exit codes per checker in `COMPLETE` |
+| C# | `dotnet list package --vulnerable --format json` (source 55), key `projects` | no gate in the bundle yet; the first C# fork adds it with `json_report` and a test against the real output |
+
+**`cargo audit` and CA certificates.** `cargo audit` writes log warnings to
+standard output, into its JSON report (checked with 0.23.0);
+`2>/dev/null` does not remove them. A typical cause is a CA certificate in
+the system store that only root can read: programs that read the collected
+file `ca-certificates.crt` do not notice, `cargo audit` reads the
+certificates one by one. Since v34 the gate passes all the same, but the
+certificate is still not used by such programs. Certificates are public, so
+install your own CA readable for everyone (`sudo`: the folder and the store
+belong to root):
+
+~~~bash
+sudo install -m 0644 <ca>.crt /usr/local/share/ca-certificates/ && \
+sudo update-ca-certificates
+~~~
+
+An existing one is made readable after checking that the file holds no
+private key; the chain stops when it does:
+
+~~~bash
+f=/usr/local/share/ca-certificates/<ca>.crt && \
+sudo test -f "$f" && \
+{ ! sudo grep -q "PRIVATE KEY" "$f" || { echo "STOP: $f holds a private key" >&2; false; }; } && \
+sudo chmod 0644 "$f"
+~~~
+
+The raw output of the tool, as the gate sees it:
+
+~~~bash
+cargo audit --json --file Cargo.lock 2>/dev/null | head -c 600
+~~~
 
 ## Deliveries from Claude
 
@@ -2358,6 +2431,7 @@ gh issue create --repo <owner>/<repo> --title "<title>" --body-file <file>
 | The first privacy run had 21 findings, none ours | the scan read every file of upstream (its screenshots) and the lists of every tool | fork scan: own changes only, shared and project lists only (bundle v29) |
 | The security gate failed on the first run | upstream's lock file already had three advisories | new advisories fail, inherited ones are notes and become their own pull request |
 | The gate stopped without a result line | `cargo audit` exits 1 when it finds something; with `pipefail` the reading of its JSON failed too | read the report with the exit code ignored; fail through the parser |
+| The security gate failed with `JSONDecodeError: Extra data` | `cargo audit` wrote a log warning about an unreadable CA certificate before its JSON report; the line starts with the year, which is valid JSON by itself | `json_report` looks for the report and shows the raw output when there is none; own CA certificates are installed with mode 0644 (v34) |
 | Two gates could have passed although their first step failed | inside `run_gate ... \|\| code=$?` `set -e` does not act | every step in a gate function returns on failure itself (`\|\| return`) |
 | Pushing the gates branch failed in the privacy gate with a missing file | the pre-push hook inherits `GIT_DIR` of the pushing worktree, which overrode `git -C <clone>` | `check.sh` unsets the git variables of the calling hook; the test pushes through the real hook |
 | A `.pyc` file was committed to the gates branch | a syntax check with `py_compile` and `git add -A` without `.gitignore` (the lesson of v17 again) | `.gitignore` in every branch Claude creates, `PYTHONDONTWRITEBYTECODE=1`, list the files of a commit before delivering |
@@ -3157,6 +3231,15 @@ exit 1
     * tests isolate `HOME` and the `XDG_*` folders (chapter 5);
     * no file listed in `tools/bundle.sha256` changed, it stays.
 
+47. Bundle v34, gates that read a tool's report (chapters 5 and 14):
+    * forks: `check.sh` and `own_gates.py` of the gates branch from
+      `templates/fork/`, project block carried over;
+    * a project whose own gate reads the output of a tool follows the rule
+      of chapter 5 at its next release;
+    * own CA certificates in `/usr/local/share/ca-certificates/` are
+      readable for everyone (chapter 14);
+    * no file listed in `tools/bundle.sha256` changed, it stays.
+
 # Appendix D and E - moved to their project
 
 Up to v25 these appendices held notes of one tool (the commands of one push
@@ -3198,11 +3281,11 @@ project (chapter 2, rule 13).
 | `tools/review.sh` | `tools/review.sh` (every project) | four-eyes review: two refs as real copies in Beyond Compare, sides named (chapter 8) |
 | `tests/test_review.py` | `tests/` | its 4 tests with a fake `bcompare` |
 | `reference/mediatools-apply-release.sh` | - (reference) | update command of mediatools 1.14.0: newer release, then patch archives (chapter 12); since v24 with archives applied before and `mv --backup=numbered` from filetag; since v25 nothing deleted, applied before also by blob hashes; since v28 `--resume`/`--abandon` after a stopped release |
-| `templates/fork/check.sh` | `check.sh` of the orphan branch `tooling/gates` of a fork (edit only the project block) | private gates of a fork (chapter 14, v30); since v31 `UPSTREAM_CHECKS=no` for a project without checks of its own |
+| `templates/fork/check.sh` | `check.sh` of the orphan branch `tooling/gates` of a fork (edit only the project block) | private gates of a fork (chapter 14, v30); since v31 `UPSTREAM_CHECKS=no` for a project without checks of its own; since v34 `json_report` |
 | `templates/fork/fork_privacy_scan.py` | `privacy_scan.py` of the gates branch | privacy scan of our own changes with the shared and the project's lists (v30); since v31 also the wording rule |
-| `templates/fork/own_gates.py` | `own_gates.py` of the gates branch | since v31: pycodestyle, pylint, mypy, bandit, shellcheck on our own lines only |
+| `templates/fork/own_gates.py` | `own_gates.py` of the gates branch | since v31: pycodestyle, pylint, mypy, bandit, shellcheck on our own lines only; since v34 a checker that stopped fails the gate |
 | `templates/fork/pre-push.sh` | `hooks/pre-push` of the gates branch | runs `check.sh` before every push |
-| `tests/test_fork_gates.py` | - | its 17 tests: own lines only, lists, identities, orphan branch, wording rule, own gates, `check.sh` without upstream checks |
+| `tests/test_fork_gates.py` | - | its 27 tests: own lines only, lists, identities, orphan branch, wording rule, own gates, `check.sh` without upstream checks, reports with log lines around them, unreadable reports |
 | `templates/docs_project.py` | `tools/docs_project.py` (edit it) | since v33: what the documentation checks must know about the project (chapter 16) |
 | `templates/docs_state.py`, `templates/docs_names.py`, `templates/docs_links.py`, `templates/docs_change.py` | `tools/` | since v33: the documentation checks (chapter 16) |
 | `templates/build_docs.sh` | `tools/build_docs.sh` | since v33: generated files, images and PDFs up to date with one command, `--check`, `--all` |
@@ -3420,6 +3503,10 @@ web search on that date.
     repository):
     <https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions>
     [search result 2026-12-20]
+55. Microsoft Learn, dotnet package list (`--vulnerable`; `--format json`
+    since .NET SDK 7.0.200):
+    <https://learn.microsoft.com/dotnet/core/tools/dotnet-list-package>
+    [fetched 2026-12-28]
 
 # Glossary
 

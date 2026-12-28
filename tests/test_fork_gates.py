@@ -1,4 +1,4 @@
-"""Tests of the fork templates (templates/fork/, bundle v30, handover chapter 14).
+"""Tests of the fork templates (templates/fork/, bundle v30 to v34, handover chapter 14).
 
 The privacy scan of a fork reads only the shared and the project's lists, and with
 ``--own-since`` only our own work: the lines added since the merge base with the
@@ -9,9 +9,11 @@ lists of the machine are never read.
 """
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -249,3 +251,90 @@ def test_check_sh_without_upstream_checks(pyfork: Path) -> None:
     env["UPSTREAM_CHECKS"] = "maybe"
     done = subprocess.run([*run, "lint"], capture_output=True, text=True, env=env, check=False, timeout=300)
     assert done.returncode == 2
+
+
+LOG = "2026-12-27T10:00:00.000000Z  WARN demo::verifier: Error loading CA root certificate: Permission denied"
+FAKE_CARGO = """#!/usr/bin/env bash
+# fake "cargo audit --json --file LOCKFILE": the lock file of the test is the answer
+echo "fake cargo: message on standard error" >&2
+[[ "$*" == *--json* ]] || { echo "human readable report"; exit 1; }
+cat "${@: -1}"
+exit 1
+"""
+
+
+def audit_answer(*ids: str, before: str = "", after: str = "") -> str:
+    """Return what the fake cargo audit prints: a report with these advisories, log lines around it."""
+    found = [{"advisory": {"id": name}, "package": {"name": "demo", "version": "1.0.0"}} for name in ids]
+    return before + json.dumps({"database": {}, "vulnerabilities": {"list": found}}) + "\n" + after
+
+
+@pytest.fixture(name="security")
+def fixture_security(tmp_path: Path) -> Callable[[str, str], subprocess.CompletedProcess[str]]:
+    """Return a function that runs the gate "security" of check.sh on two answers of cargo audit."""
+    repo, gates, tools = tmp_path / "rustfork", tmp_path / "gates", tmp_path / "bin"
+    repo.mkdir()
+    tools.mkdir()
+    for name in ("cargo", "cargo-audit"):
+        (tools / name).write_text(FAKE_CARGO, encoding="utf-8")
+        (tools / name).chmod(0o755)
+
+    def run(upstream: str, ours: str) -> subprocess.CompletedProcess[str]:
+        git(repo, "init", "-q", "-b", "main")
+        (repo / "Cargo.toml").write_text("[package]\n", encoding="utf-8")
+        commit_file(repo, "Cargo.lock", upstream, email=UPSTREAM_MAIL)
+        git(repo, "branch", "upstream/main")
+        git(repo, "switch", "-q", "-c", "feature/demo")
+        (repo / "Cargo.lock").write_text(ours, encoding="utf-8")
+        git(repo, "worktree", "add", "-q", "--orphan", "-b", "tooling/gates", str(gates))
+        for source in (FORK / "check.sh", FORK.parent.parent / "tools" / "output.sh"):
+            (gates / source.name).write_bytes(source.read_bytes())
+        env = {**os.environ, "NO_COLOR": "1", "PATH": f"{tools}{os.pathsep}{os.environ.get('PATH', '')}"}
+        env.pop("CI", None)
+        return subprocess.run(["bash", str(gates / "check.sh"), "--only", "security"], capture_output=True,
+                              text=True, env=env, check=False, timeout=300)
+    return run
+
+
+@pytest.mark.parametrize("before, after", [
+    ("", ""), (LOG + "\n", ""), ("", LOG + "\n"), (LOG + "\n" + '{"level": "warn"}\n{broken\n', LOG + "\n")])
+def test_log_lines_around_the_report(security: Callable[..., subprocess.CompletedProcess[str]],
+                                     before: str, after: str) -> None:
+    """Log lines before or after the JSON report do not break the security gate (v34)."""
+    done = security(audit_answer("RUSTSEC-0000-0001"),
+                    audit_answer("RUSTSEC-0000-0001", before=before, after=after))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "no new advisory (1 inherited)" in done.stdout
+    assert "inherited from upstream: RUSTSEC-0000-0001" in done.stdout
+
+
+def test_new_advisory_behind_a_log_line_fails(security: Callable[..., subprocess.CompletedProcess[str]]) -> None:
+    """Skipping the log lines never hides an advisory of our own (v34)."""
+    done = security(audit_answer("RUSTSEC-0000-0001"),
+                    audit_answer("RUSTSEC-0000-0001", "RUSTSEC-0000-0002", before=LOG + "\n"))
+    assert done.returncode == 1
+    assert "new advisories: 1" in done.stdout
+
+
+@pytest.mark.parametrize("answer", [LOG + "\n", "", '{"settings": {}}\n'])
+def test_unreadable_report_fails_and_is_shown(security: Callable[..., subprocess.CompletedProcess[str]],
+                                              answer: str) -> None:
+    """Without a report the gate fails and shows what the tool printed, no Python traceback (v34)."""
+    done = security(audit_answer(), answer)
+    assert done.returncode == 1
+    assert "no readable JSON report with 'vulnerabilities' from: cargo audit --json" in done.stdout
+    assert answer.strip() in done.stdout and "message on standard error" in done.stdout
+    assert "Traceback" not in done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("gate, name, text", [
+    ("types", "mypy.ini", "[mypy]\nplugins = not_installed_plugin\n"),
+    ("format", "setup.cfg", "[pycodestyle]\nmax-line-length = wrong\n")])
+def test_own_gates_fail_when_the_checker_stopped(pyfork: Path, gate: str, name: str, text: str) -> None:
+    """A checker stopped by a broken configuration file is no clean result (v34)."""
+    commit_file(pyfork, name, text)
+    commit_file(pyfork, "lib.py", UPSTREAM_PY + GOOD)
+    done = own_gates(pyfork, gate)
+    assert done.returncode == 2, done.stdout + done.stderr
+    assert "could not check (exit" in done.stdout.splitlines()[-1]
+    assert "not_installed_plugin" in done.stdout or "ValueError" in done.stdout
