@@ -1,0 +1,11 @@
+# <tool>.desktop - start <tool> at login (dev-conventions bundle, handover chapter 2, rule 16).
+# Copy as src/<package>/data/autostart.desktop and replace every placeholder in angle brackets;
+# <tool> autostart prints the sudo command that installs it as /etc/xdg/autostart/<tool>.desktop.
+# Exec starts /bin/sh, not a file of the home folder: systemd leaves out an entry whose program it
+# cannot find while the home folder is still locked. For the same reason: no TryExec, no Path.
+[Desktop Entry]
+Type=Application
+Name=<tool>
+Comment=Start <tool> at login
+Exec=/bin/sh -c "exec ~/.local/bin/<tool> <arguments>"
+Terminal=false

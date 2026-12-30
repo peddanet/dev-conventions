@@ -1,4 +1,4 @@
-# dev-conventions bundle v34 (2026-12-28)
+# dev-conventions bundle v35 (2026-12-30)
 
 Everything of the engineering conventions that can be copied unchanged into
 another project. It replaces bundle v13 and with it the handovers v1 to v13 and
@@ -38,6 +38,8 @@ another project. It replaces bundle v13 and with it the handovers v1 to v13 and
 | `tests/test_release_tools.py` | `tests/test_release_tools.py` | 24 tests of the Forgejo variant; self-contained (pytest) |
 | `templates/selfrestart.py` | `src/<package>/core/selfrestart.py` | new: live update of a running job (handover chapter 13); set `PACKAGE` |
 | `tests/test_selfrestart_template.py` | `tests/` | new: 6 tests of the template; when copied, import the module from the package instead of the template path |
+| `templates/autostart.desktop` | `src/<package>/data/autostart.desktop` (replace the placeholders) | new in v35: autostart entry for a tool that starts at login, also with an encrypted home folder (handover chapter 2, rule 16) |
+| `tests/test_autostart_template.py` | - | new in v35: 5 tests of the entry with the real generator of systemd |
 | `templates/docs_project.py` | `tools/docs_project.py` (edit it) | new in v33: documents, references, command line and generators of the project for the documentation checks (handover chapter 16) |
 | `templates/docs_state.py`, `templates/docs_names.py`, `templates/docs_links.py`, `templates/docs_change.py` | `tools/` | new in v33: the documentation checks |
 | `templates/build_docs.sh` | `tools/build_docs.sh` | new in v33: brings generated files, images and PDFs up to date; `--check`, `--all` |
@@ -45,6 +47,16 @@ another project. It replaces bundle v13 and with it the handovers v1 to v13 and
 | `manifests/docs.sha256` | `tools/docs.sha256` | new in v33: the byte-identical files of the documentation checks |
 | `tests/test_docs_templates.py` | - | new in v33: 28 tests of the documentation checks and the build script |
 | `docs/CONTRIBUTING-release-section.md` | into `CONTRIBUTING.md` | release procedure; replace `<tool>` |
+
+New in v35: a tool that starts at login. On a machine with an encrypted home
+folder (fscrypt) the folder can still be locked when systemd turns autostart
+entries into user units; an entry in `~/.config/autostart` is then never
+started. Rule 16 in chapter 2: a machine-wide entry in `/etc/xdg/autostart`
+whose `Exec=` starts `/bin/sh` and not a file of the home folder, because
+systemd also leaves out an entry whose program it cannot find; installed
+once with `sudo`, checked after the next login. Template
+`templates/autostart.desktop`, tested with the real generator.
+`tools/bundle.sha256` of the projects stays.
 
 New in v34: gates that read a tool's report. `cargo audit` wrote log
 warnings about an unreadable CA certificate into its JSON report, and the

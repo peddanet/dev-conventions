@@ -1,8 +1,8 @@
 ---
 title: "Engineering Conventions and Workflow Handover"
-subtitle: "Own command-line tools of peddanet - layout, git-flow release process, update command, live update, working with Claude (version 34)"
+subtitle: "Own command-line tools of peddanet - layout, git-flow release process, update command, live update, working with Claude (version 35)"
 author: "peddanet"
-date: "2026-12-28"
+date: "2026-12-30"
 abstract: |
   This handover is the single valid collection of the conventions decided in
   the first tool project (on a self-hosted Forgejo) in November 2026. It replaces the handover of
@@ -156,6 +156,10 @@ abstract: |
   Version 34 adds the rule for gates that read a tool's report (log lines
   around it do no harm, an unreadable report fails and is shown), applied
   in the fork gates, and a note on CA certificates.
+  Version 35 adds the rule for a tool that starts at login on a machine with
+  an encrypted home folder: a machine-wide autostart entry whose `Exec=`
+  names a program outside the home folder, with a template tested against
+  the generator of systemd.
   All
   commands run as the normal user unless stated.
 lang: en
@@ -184,6 +188,11 @@ header-includes:
    `dev-conventions-handover_v2_2026-11-21` and
    `directory-layout-rules_v2_2026-11-20`; all are fully contained here. It also replaces the older rule "own tools and their data live
    under `~/scripts` and `~/Projects`".
+4. **Changes v34 to v35:** chapter 2 (rule 16: start at login with an
+   encrypted home folder; table, rule 7), chapter 9 (one row), Appendix C
+   (item 48), Appendix F (`templates/autostart.desktop` and its tests),
+   sources 56 to 58, glossary. No file that projects copy byte for byte
+   changed.
 4. **Changes v33 to v34:** chapter 5 (a gate that reads a tool's report),
    chapter 9 (two rows), chapter 14 (reading the report of a tool, CA
    certificates, a checker that stopped), Appendix C (item 47), Appendix F
@@ -417,6 +426,7 @@ own sub-folders below that:
 | State: databases, logs, run history | `~/.local/state/<tool>/` | `XDG_STATE_HOME` (`~/.local/state`) |
 | Cache: re-creatable data (thumbnails ...) | `~/.cache/<tool>/` | `XDG_CACHE_HOME` (`~/.cache`) |
 | Menu entry and icon of a GUI (`<data>` = `~/.local/share`) | `<data>/applications/<tool>.desktop`, `<data>/icons/hicolor/scalable/apps/<tool>.svg` | `XDG_DATA_HOME` |
+| Start at login (only if the tool needs it) | `/etc/xdg/autostart/<tool>.desktop` (root, mode 0644; rule 16) | - |
 | Small standalone scripts **not** under version control | `~/scripts/` | - |
 | Downloads, delivered archives and patches, hand-over archives for Claude | `~/Downloads/` | - (`XDG_DOWNLOAD_DIR`) |
 | Temporary work files | `mktemp -d` (a new folder under `/tmp`) | `TMPDIR` (default `/tmp`) |
@@ -440,7 +450,9 @@ Rules:
 7. **Backup / new machine:** copy `~/Projects/`, `~/.config/<tool>/`,
    `~/.local/share/<tool>/` (without `venv/`), `~/.local/state/<tool>/` and
    `~/scripts/`; skip `~/.cache/`. Rebuild venvs with `install.sh`, because
-   a venv is bound to the Python version of the machine.
+   a venv is bound to the Python version of the machine. A tool that starts
+   at login also has `/etc/xdg/autostart/<tool>.desktop` outside the home
+   folder (rule 16).
 8. **Moving old files:** a new version moves files of an old layout on its
    first start, never overwrites an existing target, reports every move
    and removes folders that became empty.
@@ -656,6 +668,75 @@ Rules:
       prune off), the notice and how a pin is raised; the developer guide
       shows the chain registry -> kept packages -> Forgejo mirror ->
       upstream.
+16. **Start at login (since v35).** A tool that must start at login installs
+    a machine-wide autostart entry, `/etc/xdg/autostart/<tool>.desktop`
+    (owner root, mode 0644). An entry that lies only in
+    `~/.config/autostart` does not count as "starts at login".
+    * **Why:** systemd turns autostart entries into user units
+      (`app-<tool>@autostart.service`) with
+      `systemd-xdg-autostart-generator`, which runs when the systemd user
+      instance starts. On a machine with an encrypted home folder (fscrypt)
+      the home can still be locked at that moment; the generator then finds
+      no `~/.config/autostart` and says so only in its debug output
+      (measured on Pop!_OS 24.04 with COSMIC, 2026-12-30: units only from
+      `/etc/xdg/autostart`; source 56).
+    * **`Exec=` starts a program outside the home folder.** The generator
+      looks for the program of `Exec=` (and `TryExec=`) at the same moment
+      and leaves the entry out when it does not exist. So
+      `Exec=/home/USER/.local/bin/<tool>` fails in `/etc/xdg/autostart` too
+      (tested with systemd 255.4: `not generating unit, executable specified
+      in Exec= does not exist`). The entry therefore starts the shell, which
+      looks into the home folder only when the unit starts, after the login:
+
+      ~~~ini
+      Exec=/bin/sh -c "exec ~/.local/bin/<tool> <arguments>"
+      ~~~
+
+      No `TryExec=`, no `Path=` into the home folder. Template
+      `templates/autostart.desktop`, checked against the real generator by
+      `tests/test_autostart_template.py`.
+    * **Installing:** the entry is a file of the package
+      (`src/<package>/data/autostart.desktop`, rule 10). `<tool> autostart`
+      compares it with the installed file and, when they differ, prints the
+      command; neither the tool nor `install.sh` ever calls `sudo`
+      (`<tool> autostart` can stand in `POST_INSTALL` of `install.sh`,
+      chapter 6). The command needs `sudo` because the folder belongs to
+      root:
+
+      ~~~bash
+      sudo install -m 0644 <path of the entry> /etc/xdg/autostart/<tool>.desktop
+      ~~~
+
+      An older entry of the same name in `~/.config/autostart` moves to
+      `~/.local/state/<tool>/migrated/`: as soon as the generator runs with
+      the home unlocked (`systemctl --user daemon-reload`), it would win over
+      the machine-wide one. The machine-wide entry applies to every user of
+      the machine; for a user without the tool the unit fails, nothing else
+      happens.
+    * **Check after the next login, never assume.** systemd escapes a hyphen
+      in the name (`demo-tool` becomes `app-demo\x2dtool@autostart.service`),
+      so list all units instead of asking for one:
+
+      ~~~bash
+      systemctl --user list-units --all 'app-*@autostart.service'
+      ~~~
+
+    * **The file outside the home** stands in the table "local files of a
+      developer" (rule 10) and in the backup list (rule 7).
+    * **User units have the same problem:** a unit in
+      `~/.config/systemd/user` is not seen either while the home is locked.
+      A tool that needs one says so in its documentation and is checked after
+      a login as well.
+    * **Look at the machine first.** The guide of fscrypt wants
+      `pam_fscrypt.so` before `pam_systemd.so` in the PAM session (source 57),
+      and the packages of Ubuntu 24.04 ask for that order (priority 100
+      before 0). A home that is still locked therefore points to a changed
+      PAM configuration or to a user manager that starts at boot, long before
+      the login (`loginctl enable-linger`, source 58). Both can be read
+      without `sudo`: `loginctl show-user "$USER" -p Linger` and `grep -nE
+      'fscrypt|systemd' /etc/pam.d/common-session`. Correcting the cause also
+      brings back the user units; the rule stays as it is, because a tool
+      cannot rely on the settings of a machine.
 
 # Repository and branching (git-flow)
 
@@ -1436,6 +1517,7 @@ GitHub; the default is `off`.
 | The fork's security gate failed with a JSON error | `cargo audit` wrote TLS warnings about an unreadable CA certificate into its JSON report | chapter 14, note on CA certificates; v34: `json_report` skips log lines and shows the raw output when there is no report (chapter 5) |
 | Found while fixing it: `own_gates.py` passed with "no finding" although mypy or pycodestyle had stopped at a broken configuration file | only lines that look like a finding were read, the exit code was ignored | v34: a checker that could not check fails the gate and its output is shown (chapter 5) |
 | The first archive of session-snap 2.4.0 read a real browser profile in a test; the owner's gate stopped it | the test did not isolate `HOME`, and the sandbox that built it has no profile | every test runs with `HOME` and the `XDG_*` folders in a temporary folder (chapter 5) |
+| The tray icon of one of the owner's tools was missing after a reboot; three rounds of diagnosis were needed | its autostart entry lay in the encrypted home folder, which was still locked when systemd made the units; the rule was written down nowhere | v35: machine-wide entry, `Exec=` outside the home folder, check after the next login (chapter 2, rule 16) |
 
 # Working with Claude across chats
 
@@ -3240,6 +3322,16 @@ exit 1
       readable for everyone (chapter 14);
     * no file listed in `tools/bundle.sha256` changed, it stays.
 
+48. Bundle v35, only a tool that starts at login (chapter 2, rule 16):
+    * its entry from `templates/autostart.desktop` as
+      `src/<package>/data/autostart.desktop`; `<tool> autostart` prints the
+      `sudo install` command;
+    * install the entry once, move the old one out of `~/.config/autostart`,
+      check the list of units after the next login;
+    * `/etc/xdg/autostart/<tool>.desktop` in the table "local files of a
+      developer" and in the backup list;
+    * no file listed in `tools/bundle.sha256` changed, it stays.
+
 # Appendix D and E - moved to their project
 
 Up to v25 these appendices held notes of one tool (the commands of one push
@@ -3292,6 +3384,8 @@ project (chapter 2, rule 13).
 | `templates/test_docs_current.py` | `tests/test_docs_current.py` | since v33: one test per check, in the gate `tests` |
 | `manifests/docs.sha256` | `tools/docs.sha256` | since v33: SHA-256 of the files of chapter 16 that are copied byte for byte |
 | `tests/test_docs_templates.py` | - | its 28 tests on an invented project with fake pandoc and mmdc; also the links of the bundle |
+| `templates/autostart.desktop` | `src/<package>/data/autostart.desktop` (replace the placeholders) | since v35: autostart entry for a tool that starts at login, also with an encrypted home folder (chapter 2, rule 16) |
+| `tests/test_autostart_template.py` | - | its 5 tests with the real generator of systemd: home locked and unlocked, a direct path into the locked home |
 | `templates/selfrestart.py` | `src/<package>/core/selfrestart.py` | class `SelfRestart`: builds the switch command line, probes the installed release, replaces the process (chapter 13); set `PACKAGE` |
 | `tests/test_selfrestart_template.py` | `tests/` | its tests (fake installed release, command line, rejection, failing `execv`) |
 
@@ -3507,6 +3601,23 @@ web search on that date.
     since .NET SDK 7.0.200):
     <https://learn.microsoft.com/dotnet/core/tools/dotnet-list-package>
     [fetched 2026-12-28]
+56. systemd v255, source of `systemd-xdg-autostart-generator`
+    (`xdg_autostart_format_exec_start` and `TryExec`: no unit when the
+    program is not found; a folder that is missing is reported only at debug
+    level):
+    <https://github.com/systemd/systemd/blob/v255/src/xdg-autostart-generator/xdg-autostart-service.c>,
+    <https://github.com/systemd/systemd/blob/v255/src/xdg-autostart-generator/xdg-autostart-generator.c>
+    [fetched 2026-12-30]
+57. fscrypt README, Enabling the PAM module (the session line of
+    `pam_fscrypt.so` before `pam_systemd.so`):
+    <https://github.com/google/fscrypt/blob/master/README.md#enabling-the-pam-module>
+    [fetched 2026-12-30]; `/usr/share/pam-configs/fscrypt` (package
+    libpam-fscrypt) and `/usr/share/pam-configs/systemd` (package
+    libpam-systemd) of Ubuntu [read 2026-12-30]
+58. systemd v255, loginctl(1), `enable-linger` (a user manager is started
+    at boot and kept after logouts):
+    <https://github.com/systemd/systemd/blob/v255/man/loginctl.xml>
+    [fetched 2026-12-30]
 
 # Glossary
 
@@ -3514,6 +3625,11 @@ web search on that date.
 load-bearing decision with its context, its consequences and the
 alternatives not chosen; never rewritten, replaced by a later record
 (chapter 15). See source 54.
+
+**Autostart entry** - a `.desktop` file in `/etc/xdg/autostart` or
+`~/.config/autostart`; the desktop starts its program at login, under
+systemd as the user unit `app-<name>@autostart.service` (chapter 2, rule
+16). See source 56.
 
 **Contract (of a module)** - what a module promises to its callers: its
 public names, their arguments, results and errors; the tests of the
@@ -3523,12 +3639,19 @@ contract use only these (chapter 15).
 arguments, local variables, return statements and attributes and reports
 a function or class above its limit (chapter 15). See source 53.
 
+**fscrypt** - encryption of single folders by the Linux file system; the
+module `pam_fscrypt.so` unlocks the home folder at login (chapter 2, rule
+16). See source 57.
+
 **Import cycle** - module A imports module B and B, directly or through
 other modules, imports A; forbidden (chapter 15).
 
 **Information hiding** - a module keeps one design decision to itself, so
 that changing the decision changes only that module (chapter 15). See
 source 51.
+
+**Lingering** - setting of systemd-logind by which the user manager of a
+user starts at boot instead of at login (chapter 2, rule 16). See source 58.
 
 **Living document** - a document that follows every release, in contrast to
 a dated one that describes one past state (chapter 16).
